@@ -824,9 +824,48 @@ def test_puntos_en_datos_reales():
     assert f"{esperado.group(3)} puntos" in a["answer"], a["answer"][:300]
     # La ultima temporada declara cobertura una sola vez.
     assert a["answer"].count("Datos indexados hasta el") == 1, a["answer"][:300]
+    # Un GP nombrado es pregunta de carrera: no se responde con el ranking.
+    a = rag.ask("en que posicion termino Norris en el GP de Las Vegas de 2026")
+    assert "Segun los datos indexados" not in a["answer"], a["answer"][:300]
     # Y el recuento sigue funcionando igual (no hay confusion de intentos).
     a = rag.ask("cuantas carreras gano Norris en 2025")
     assert "puntos" not in a["answer"].split("\n")[0], a["answer"][:300]
+
+
+def test_puntos_gp_nombrado_cae_a_busqueda():
+    # "en que posicion termino Norris en el GP de Las Vegas de 2026" es
+    # una pregunta de CARRERA concreta: la respuesta calculada es de
+    # temporada, asi que no se calcula y sigue el camino de busqueda.
+    from rag import standing_lookup
+
+    docs = [Document(id="s1", text="En el campeonato de pilotos 2026, Lando Norris ocupa la posicion 5 con 264 puntos y 3 victorias tras la carrera 21 de 23 (Las Vegas Grand Prix, 2026-11-22), a fecha de 2026-11-25. La temporada aun esta en curso.",
+                     metadata={"type": "standing", "season": 2026}),
+            Document(id="r1", text="El Las Vegas Grand Prix de la temporada 2026 se disputo el 2026-11-22. Gano Max Verstappen con Red Bull en un tiempo de 1:27:39.624.",
+                     metadata={"type": "race", "season": 2026}),
+            Document(id="d1", text="Lando Norris es un piloto.",
+                     metadata={"type": "driver", "name": "Lando Norris"})]
+    assert standing_lookup("en que posicion termino Norris en el GP de Las Vegas de 2026", docs) is None
+    assert standing_lookup("cuantos puntos sumo Norris en el gran premio de Las Vegas", docs) is None
+    # Sin GP nombrado, la pregunta de temporada sigue calculandose.
+    r = standing_lookup("en que posicion va Norris en 2026", docs)
+    assert r and "posicion 5" in r, r
+
+
+def test_puntos_dos_anos_cae_a_busqueda():
+    # Dos temporadas en la pregunta: no se elige un ano en silencio, la
+    # consulta sigue el camino normal de busqueda.
+    from rag import standing_lookup
+
+    docs = [Document(id="s1", text="En el campeonato de pilotos 2025, Lando Norris termino en posicion 1 con 423 puntos y 7 victorias.",
+                     metadata={"type": "standing", "season": 2025}),
+            Document(id="s2", text="En el campeonato de pilotos 2026, Lando Norris ocupa la posicion 5 con 264 puntos y 3 victorias tras la carrera 21 de 23 (Las Vegas Grand Prix, 2026-11-22), a fecha de 2026-11-25. La temporada aun esta en curso.",
+                     metadata={"type": "standing", "season": 2026}),
+            Document(id="d1", text="Lando Norris es un piloto.",
+                     metadata={"type": "driver", "name": "Lando Norris"})]
+    assert standing_lookup("cuantos puntos tiene Norris en 2025 y 2026", docs) is None
+    # Con un solo ano se calcula como siempre.
+    r = standing_lookup("cuantos puntos tiene Norris en 2025", docs)
+    assert r and "423 puntos" in r, r
 
 
 if __name__ == "__main__":
