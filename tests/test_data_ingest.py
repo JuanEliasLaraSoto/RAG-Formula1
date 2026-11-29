@@ -127,6 +127,40 @@ def test_titulo_clinchado_antes_del_final():
     assert "gano el campeonato" not in constructors_doc, constructors_doc
 
 
+def test_titulo_clinchado_se_fecha_en_la_primera_ronda_decidida():
+    # Regresion (hallazgo real, 2026-11-29): con la temporada en r22 de 23,
+    # el titulo de pilotos ya era inalcanzable desde r19. El documento del
+    # campeon debe fechar el titulo en la ronda 19 (donde se decidio), no
+    # en la 22 (la ultima jugada), y dar los grandes premios que quedaban
+    # entonces.
+    races = [_race(n, f"2026-0{1 + (n // 5)}-10") for n in range(1, 19)]
+    races += [_race(19, "2026-11-01"), _race(20, "2026-11-08"),
+              _race(21, "2026-11-22"), _race(22, "2026-11-29"),
+              _race(23, "2026-12-06")]
+    standings_now = [_driver_standing("piloto_a", "Ana", "Alonso", 1, 372, 10),
+                     _driver_standing("piloto_b", "Berto", "Bermudez", 2, 261, 3)]
+    por_ronda = {22: 111, 21: 98, 20: 111, 19: 119, 18: 90}
+    routes = _routes(races, standings_now, [], round_no="22")
+    for rnd, gap in por_ronda.items():
+        routes[f"{SEASON}/{rnd}/driverStandings"] = {"StandingsTable": {"StandingsLists": [
+            {"season": str(SEASON), "round": str(rnd), "DriverStandings": [
+                _driver_standing("piloto_a", "Ana", "Alonso", 1, 261 + gap, 0),
+                _driver_standing("piloto_b", "Berto", "Bermudez", 2, 261, 0)]}]}}
+    _use(routes)
+    today = "2026-11-29"
+
+    status = data_ingest.season_status(SEASON, today=today)
+    assert status["round"] == 22 and status["total"] == 23
+    assert data_ingest.title_clinched(standings_now, status, "drivers")
+
+    docs = {d["id"]: d["text"] for d in data_ingest.champion_documents(SEASON, today=today)}
+    doc = docs[f"champion-{SEASON}-drivers"]
+    assert "tras la carrera 19 de 23" in doc, doc
+    assert "Gran Premio de Pruebas 19, 2026-11-01" in doc, doc
+    assert "a falta de 4 grandes premios" in doc, doc
+    assert "carrera 22 de 23" not in doc, doc
+
+
 def test_sprint_restante_retrasa_el_clinch():
     # Misma ventaja de 119, pero quedan 3 grandes premios y 2 sprints:
     # 3x25 + 2x8 = 91 < 119 sigue clinchado; con 4 GP y 2 sprints (116) tambien;
