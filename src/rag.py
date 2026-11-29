@@ -309,6 +309,31 @@ _STANDING_RE = re.compile(
     r"(?: y (\d+) victorias)?")
 
 
+def _mentions_race(question: str, documents: list) -> bool:
+    """La consulta nombra una carrera concreta ("GP de Las Vegas", "gran
+    premio de Monaco", "en Monza"), no una temporada.
+
+    Las respuestas calculadas de clasificacion son por temporada; una
+    pregunta sobre una carrera concreta tiene que seguir el camino normal
+    de busqueda, no recibir el ranking del campeonato como respuesta.
+    """
+    q = normalize(question)
+    q_tokens = set(tokenize(question))
+    if "gp" in q_tokens or "gran premio" in q:
+        return True
+    # Tokens distintivos de los nombres de carrera del corpus ("vegas",
+    # "monaco", "monza"...); se excluyen los genericos (grand, prix).
+    distintivos = set()
+    for d in documents:
+        if d.metadata.get("type") != "race":
+            continue
+        m = re.search(r"^[Ee]l (.+?) de la temporada", d.text)
+        for tok in tokenize(m.group(1) if m else ""):
+            if tok not in ("grand", "prix") and len(tok) > 3:
+                distintivos.add(tok)
+    return bool(distintivos & q_tokens)
+
+
 def standing_lookup(question: str, documents: list,
                     coverage: dict | None = None) -> str | None:
     """Respuesta calculada a "cuantos puntos tiene X" / "en que posicion va X".
@@ -320,8 +345,12 @@ def standing_lookup(question: str, documents: list,
     que con Kimi: sin contexto no se fuerza); los equipos no tienen
     clasificacion indexada y caen al camino normal de busqueda.
 
-    Sin ano se responde con la temporada mas reciente de los datos (una
-    clasificacion es una foto por temporada, no un acumulado). Una
+    La respuesta es una foto por temporada, asi que la consulta tiene que
+    ser DE temporada: una carrera concreta ("en que posicion quedo Norris
+    en el GP de Las Vegas") o varios anos a la vez ("puntos de Alonso en
+    2024 y 2025") caen al camino normal de busqueda, sin afirmar un
+    ranking de campeonato como respuesta ni elegir un ano en silencio.
+    Sin ano se responde con la temporada mas reciente de los datos. Una
     temporada pedida sin clasificacion indexada es ausencia de datos, y
     cuando la consulta toca la ultima temporada del corpus, que puede ir
     incompleta, la respuesta declara la cobertura (ultima carrera y fecha)
@@ -333,6 +362,10 @@ def standing_lookup(question: str, documents: list,
     posicion = "posicion" in q_tokens or "puesto" in q_tokens
     if not puntos and not posicion:
         return None
+    if _mentions_race(question, documents):
+        return None  # pregunta de carrera concreta: camino de busqueda
+    if len(extract_years(question)) > 1:
+        return None  # varios anos: no se elige uno en silencio
     entity, is_team = _resolve_entity(question, documents)
     if entity is None or is_team:
         return None
@@ -353,7 +386,7 @@ def standing_lookup(question: str, documents: list,
                     f"{coverage['ultima_carrera']}, {coverage['fecha']})")
         return msg + "."
     # Sin ano, la clasificacion que interesa es la mas reciente de los
-    # datos; con varios anos, la mas reciente de los pedidos.
+    # datos (los dos anos o mas ya se descartaron arriba).
     year = max(cubiertas) if cubiertas else seasons[-1]
 
     row = None
