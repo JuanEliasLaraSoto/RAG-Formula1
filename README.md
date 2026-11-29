@@ -53,7 +53,10 @@ pregunta ──> recuperacion (BM25 o embeddings) ──> fragmentos relevantes 
      responden igual de calculadas, leyendo la clasificacion indexada:
      sin ano se usa la temporada mas reciente de los datos, una
      temporada sin clasificacion es ausencia de datos y la ultima
-     temporada declara su cobertura. Ademas, el top-k es variado por construccion: como mucho
+     temporada declara su cobertura. La respuesta calculada es por
+     temporada: una carrera concreta ("en que posicion quedo Norris en
+     el GP de Las Vegas") o varios anos a la vez no se calculan y
+     siguen el camino normal de busqueda. Ademas, el top-k es variado por construccion: como mucho
      2 documentos del mismo tipo y temporada, para que una consulta amplia
      no devuelva la misma plantilla repetida (`RAG_DIVERSIFY=off` o
      `--no-diversify` lo desactivan).
