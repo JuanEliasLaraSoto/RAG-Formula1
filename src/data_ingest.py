@@ -85,6 +85,75 @@ def title_clinched(standings: list[dict], status: dict, kind: str) -> bool:
     return gap > max_remaining
 
 
+def _standings_after_round(season: int, rnd: int, kind: str) -> list[dict]:
+    endpoint = (f"{season}/{rnd}/driverStandings" if kind == "drivers"
+                else f"{season}/{rnd}/constructorStandings")
+    data = fetch(endpoint)
+    lists = data["StandingsTable"]["StandingsLists"]
+    key = "DriverStandings" if kind == "drivers" else "ConstructorStandings"
+    return lists[0][key] if lists else []
+
+
+def clinch_round(season: int, status: dict, kind: str) -> dict | None:
+    """La PRIMERA ronda en la que el titulo quedo matematicamente decidido.
+
+    title_clinched mira el estado actual, pero la ventaja pudo ser
+    inalcanzable desde varias rondas atras: fechar el titulo con la ultima
+    carrera jugada es un error (diria "campeon tras Qatar" cuando se
+    decidio en Mexico). Se recorre hacia atras mientras la ventaja siga
+    siendo inalcanzable y se devuelve la primera ronda decidida, como
+    {"round", "raceName", "date"}; None si no se puede determinar (los
+    endpoints por ronda no siempre existen, p. ej. en pruebas).
+    """
+    try:
+        races = fetch(f"{season}/races")["RaceTable"]["Races"]
+    except Exception:
+        return None
+    try:
+        sprints = fetch(f"{season}/sprint")["RaceTable"]["Races"]
+        sprint_dates = [s.get("date", "9999-12-31") for s in sprints]
+    except Exception:  # temporadas sin datos de sprint
+        sprint_dates = []
+    by_round = {int(r["round"]): r for r in races}
+    rnd, decidida = status["round"], None
+    while rnd >= 1:
+        try:
+            standings = _standings_after_round(season, rnd, kind)
+        except Exception:
+            break
+        if len(standings) < 2:
+            break
+        gap = float(standings[0]["points"]) - float(standings[1]["points"])
+        race_date = by_round.get(rnd, {}).get("date", "9999-12-31")
+        rest_gp = sum(1 for r in races if r.get("date", "9999-12-31") > race_date)
+        rest_sp = sum(1 for s in sprint_dates if s > race_date)
+        max_rest = (rest_gp * _max_points_per_gp(season, kind)
+                    + rest_sp * MAX_SPRINT_POINTS[kind])
+        if gap <= max_rest:
+            break
+        decidida = rnd
+        rnd -= 1
+    if decidida is None:
+        return None
+    race = by_round.get(decidida, {})
+    return {"round": decidida, "raceName": race.get("raceName", ""),
+            "date": race.get("date", "")}
+
+
+def _contexto_clinch(season: int, status: dict, kind: str) -> tuple:
+    """Contexto de un titulo clinchado: el texto "tras la carrera R de T
+    (nombre, fecha)..." y los grandes premios que quedaban EN ESE MOMENTO.
+    Si la ronda exacta no se puede determinar, cae al contexto generico de
+    la temporada en curso."""
+    info = clinch_round(season, status, kind)
+    if info:
+        restantes = status["total"] - info["round"]
+        return (f"tras la carrera {info['round']} de {status['total']} "
+                f"({info['raceName']}, {info['date']}), a fecha de {status['as_of']}",
+                restantes)
+    return _contexto_en_curso(status), status["remaining_gp"]
+
+
 def _contexto_en_curso(status: dict) -> str:
     """Frase de contexto para una temporada en curso: carrera de referencia
     y fecha de los datos."""
@@ -169,11 +238,12 @@ def champion_documents(season: int, status: dict | None = None,
                 f"Es el campeon del mundo de F1 de {season}."
             )
         elif title_clinched(standings, status, "drivers"):
+            contexto, restantes = _contexto_clinch(season, status, "drivers")
             text = (
                 f"{name} ({con['name']}) se proclamo matematicamente campeon del mundo de "
-                f"pilotos de Formula 1 de {season} {_contexto_en_curso(status)}, "
+                f"pilotos de Formula 1 de {season} {contexto}, "
                 f"con {s['points']} puntos y {s['wins']} victorias, a falta de "
-                f"{status['remaining_gp']} grandes premios. Gano el campeonato de pilotos de "
+                f"{restantes} grandes premios. Gano el campeonato de pilotos de "
                 f"{season} de forma anticipada: es el campeon del mundo de F1 de {season}."
             )
         else:
@@ -197,11 +267,12 @@ def champion_documents(season: int, status: dict | None = None,
                 f"Formula 1 de {season} con {s['points']} puntos y {s['wins']} victorias."
             )
         elif title_clinched(standings, status, "constructors"):
+            contexto, restantes = _contexto_clinch(season, status, "constructors")
             text = (
                 f"{con['name']} se proclamo matematicamente campeon del mundo de "
-                f"constructores de Formula 1 de {season} {_contexto_en_curso(status)}, "
+                f"constructores de Formula 1 de {season} {contexto}, "
                 f"con {s['points']} puntos y {s['wins']} victorias, a falta de "
-                f"{status['remaining_gp']} grandes premios. Gano el campeonato de "
+                f"{restantes} grandes premios. Gano el campeonato de "
                 f"constructores de {season} de forma anticipada."
             )
         else:
