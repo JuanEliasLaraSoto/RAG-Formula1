@@ -77,6 +77,10 @@ pregunta ──> recuperacion (BM25 o embeddings) ──> fragmentos relevantes 
 4. **Datos reales** (`src/data_ingest.py`): descarga pilotos, equipos,
    carreras y clasificaciones de cualquier temporada desde la
    [API Jolpica](https://api.jolpi.ca/ergast/) (sucesora de Ergast, gratuita).
+   Una temporada en curso se describe como liderazgo con fecha y carrera
+   de referencia, nunca con resultados finales; un titulo decidido antes
+   de tiempo si se afirma, y se fecha en la primera ronda en la que la
+   ventaja fue matematicamente inalcanzable (no en la ultima jugada).
 5. **API REST** (`src/api.py`): sirve el RAG con FastAPI (`POST /ask`,
    `GET /health`, Swagger en `/docs`).
 
