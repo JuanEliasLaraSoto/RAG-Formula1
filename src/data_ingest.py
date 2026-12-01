@@ -314,6 +314,38 @@ def standings_documents(season: int, status: dict | None = None,
     return docs
 
 
+def constructor_standings_documents(season: int, status: dict | None = None,
+                                    today: str | None = None) -> list[dict]:
+    """Clasificacion de constructores: un documento por equipo y temporada,
+    con el mismo patron que la de pilotos para que las respuestas
+    calculadas (standing_lookup) lean ambas por igual."""
+    status = status or season_status(season, today=today)
+    docs = []
+    data = fetch(f"{season}/constructorStandings")
+    lists = data["StandingsTable"]["StandingsLists"]
+    if lists:
+        for s in lists[0]["ConstructorStandings"]:
+            con = s["Constructor"]
+            if status["completed"]:
+                text = (
+                    f"En el campeonato de constructores {season}, {con['name']} "
+                    f"termino en posicion {s['position']} con {s['points']} puntos "
+                    f"y {s['wins']} victorias."
+                )
+            else:
+                text = (
+                    f"En el campeonato de constructores {season}, {con['name']} "
+                    f"ocupa la posicion {s['position']} con {s['points']} puntos "
+                    f"y {s['wins']} victorias {_contexto_en_curso(status)}. "
+                    f"La temporada aun esta en curso."
+                )
+            docs.append({"id": f"constructor-standing-{season}-{con['constructorId']}",
+                         "text": text,
+                         "metadata": {"type": "constructor_standing", "season": season,
+                                      "name": con["name"]}})
+    return docs
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Descarga datos de F1 y genera JSONL para el RAG.")
     parser.add_argument("--season", type=int, default=None, help="Temporada (por defecto, la actual).")
@@ -329,9 +361,11 @@ def main() -> None:
     status = None
     for label, fn in [("pilotos", driver_documents), ("equipos", constructor_documents),
                       ("carreras", race_documents), ("clasificacion", standings_documents),
+                      ("clasificacion de equipos", constructor_standings_documents),
                       ("campeones", champion_documents)]:
         try:
-            if fn in (standings_documents, champion_documents):
+            if fn in (standings_documents, constructor_standings_documents,
+                      champion_documents):
                 if status is None:
                     status = season_status(season)
                     estado = "terminada" if status["completed"] else "en curso"
