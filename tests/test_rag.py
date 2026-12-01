@@ -868,6 +868,70 @@ def test_puntos_dos_anos_cae_a_busqueda():
     assert r and "423 puntos" in r, r
 
 
+def test_puntos_y_posicion_equipo():
+    # Lo mismo que con pilotos, pero con la clasificacion de constructores.
+    from rag import standing_lookup
+
+    docs = [Document(id="cs1", text="En el campeonato de constructores 2026, Mercedes ocupa la posicion 1 con 709 puntos y 13 victorias tras la carrera 22 de 23 (Qatar Grand Prix, 2026-11-29), a fecha de 2026-12-01. La temporada aun esta en curso.",
+                     metadata={"type": "constructor_standing", "season": 2026, "name": "Mercedes"}),
+            Document(id="cs2", text="En el campeonato de constructores 2025, McLaren termino en posicion 1 con 833 puntos y 14 victorias.",
+                     metadata={"type": "constructor_standing", "season": 2025, "name": "McLaren"}),
+            Document(id="r1", text="El Qatar Grand Prix de la temporada 2026 se disputo el 2026-11-29. Gano Andrea Kimi Antonelli con Mercedes en un tiempo de 1:30:00.000.",
+                     metadata={"type": "race", "season": 2026}),
+            Document(id="c1", text="Mercedes es un equipo.", metadata={"type": "constructor", "name": "Mercedes"}),
+            Document(id="c2", text="McLaren es un equipo.", metadata={"type": "constructor", "name": "McLaren"})]
+    r = standing_lookup("cuantos puntos tiene Mercedes", docs)
+    assert r and "Mercedes ocupa la posicion 1" in r and "709 puntos" in r, r
+    assert "campeonato de constructores de 2026" in r, r
+    assert "Datos indexados hasta el Qatar Grand Prix, 2026-11-29." in r, r
+    r = standing_lookup("en que posicion quedo McLaren en 2025", docs)
+    assert r and "termino en la posicion 1 del campeonato de constructores de 2025" in r, r
+    assert "Datos indexados" not in r, r  # temporada cerrada: sin nota
+    # Equipo conocido sin fila esa temporada: ausencia en los datos, no cero.
+    r = standing_lookup("cuantos puntos tiene McLaren en 2026", docs)
+    assert r and "no aparece en la clasificacion de constructores de 2026" in r, r
+    # Las mismas guardas que con pilotos: carrera concreta y dos anos caen
+    # al camino de busqueda, no se calculan.
+    assert standing_lookup("cuantos puntos sumo Mercedes en el GP de Qatar", docs) is None
+    assert standing_lookup("cuantos puntos tiene Mercedes en 2025 y 2026", docs) is None
+
+
+def test_puntos_equipo_en_datos_reales():
+    # La consulta calculada de puntos cubre tambien equipos; el esperado se
+    # calcula del corpus, nunca se fija a mano.
+    real = DATA.parent / "f1_data.jsonl"
+    if not real.exists():
+        return
+    import re as _re
+
+    from rag import load_documents, standing_lookup
+    docs = load_documents(real)
+    temporadas = sorted(str(d.metadata.get("season")) for d in docs
+                        if d.metadata.get("type") == "constructor_standing")
+    assert temporadas, "faltan clasificaciones de constructores en el corpus"
+    ultima = temporadas[-1]
+    encontrado = None
+    for d in docs:
+        if d.metadata.get("type") != "constructor_standing":
+            continue
+        if str(d.metadata.get("season")) != ultima:
+            continue
+        name = d.metadata.get("name")
+        m = _re.search(r", (.+?) (ocupa la posicion|termino en posicion) (\d+) con ([\d.]+) puntos",
+                       d.text)
+        if name and m and standing_lookup(f"cuantos puntos tiene {name}", docs):
+            encontrado = (name, m)
+            break
+    assert encontrado is not None, "ningun equipo de la ultima temporada se resuelve"
+    name, esperado = encontrado
+    rag = F1Rag(real)
+    a = rag.ask(f"cuantos puntos tiene {name}")
+    assert f"posicion {esperado.group(3)}" in a["answer"], a["answer"][:300]
+    assert f"{esperado.group(4)} puntos" in a["answer"], a["answer"][:300]
+    assert "campeonato de constructores" in a["answer"], a["answer"][:300]
+    assert a["answer"].count("Datos indexados hasta el") == 1, a["answer"][:300]
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
