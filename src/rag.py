@@ -307,6 +307,10 @@ _STANDING_RE = re.compile(
     r"En el campeonato de pilotos (\d{4}), (.+?) "
     r"(ocupa la posicion|termino en posicion) (\d+) con ([\d.]+) puntos"
     r"(?: y (\d+) victorias)?")
+_CONSTRUCTOR_STANDING_RE = re.compile(
+    r"En el campeonato de constructores (\d{4}), (.+?) "
+    r"(ocupa la posicion|termino en posicion) (\d+) con ([\d.]+) puntos"
+    r"(?: y (\d+) victorias)?")
 
 
 def _mentions_race(question: str, documents: list) -> bool:
@@ -339,11 +343,11 @@ def standing_lookup(question: str, documents: list,
     """Respuesta calculada a "cuantos puntos tiene X" / "en que posicion va X".
 
     Lee la clasificacion indexada (documentos tipo standing, uno por piloto
-    y temporada) y responde con la posicion, los puntos y las victorias de
-    ese piloto; el detalle lo dan los fragmentos. Devuelve None si la
-    consulta no es de puntos/posicion o el piloto es ambiguo (misma regla
-    que con Kimi: sin contexto no se fuerza); los equipos no tienen
-    clasificacion indexada y caen al camino normal de busqueda.
+    y temporada, y tipo constructor_standing, uno por equipo y temporada) y
+    responde con la posicion, los puntos y las victorias de ese piloto o
+    equipo; el detalle lo dan los fragmentos. Devuelve None si la consulta
+    no es de puntos/posicion o el referente es ambiguo (misma regla que
+    con Kimi: sin contexto no se fuerza).
 
     La respuesta es una foto por temporada, asi que la consulta tiene que
     ser DE temporada: una carrera concreta ("en que posicion quedo Norris
@@ -367,12 +371,15 @@ def standing_lookup(question: str, documents: list,
     if len(extract_years(question)) > 1:
         return None  # varios anos: no se elige uno en silencio
     entity, is_team = _resolve_entity(question, documents)
-    if entity is None or is_team:
+    if entity is None:
         return None
+    doc_type = "constructor_standing" if is_team else "standing"
+    patron = _CONSTRUCTOR_STANDING_RE if is_team else _STANDING_RE
+    campeonato = "constructores" if is_team else "pilotos"
 
     coverage = coverage if coverage is not None else corpus_coverage(documents)
     seasons = sorted({str(d.metadata.get("season")) for d in documents
-                      if d.metadata.get("type") == "standing"})
+                      if d.metadata.get("type") == doc_type})
     if not seasons:
         return None
     years = extract_years(question)
@@ -391,25 +398,25 @@ def standing_lookup(question: str, documents: list,
 
     row = None
     for d in documents:
-        if d.metadata.get("type") != "standing":
+        if d.metadata.get("type") != doc_type:
             continue
         if str(d.metadata.get("season", "")) != year:
             continue
-        m = _STANDING_RE.search(d.text)
+        m = patron.search(d.text)
         if m and m.group(2) == entity:
             row = m
             break
     if row is None:
-        # Piloto conocido sin fila en la clasificacion de esa temporada:
+        # Conocido sin fila en la clasificacion de esa temporada:
         # ausencia en los datos, no un cero de puntos.
         return (f"Segun los datos indexados, {entity} no aparece en la "
-                f"clasificacion de pilotos de {year}.")
+                f"clasificacion de {campeonato} de {year}.")
 
     en_curso = row.group(3).startswith("ocupa")
     pos, pts, wins = row.group(4), row.group(5), row.group(6)
     verbo = "ocupa" if en_curso else "termino en"
     msg = (f"Segun los datos indexados, {entity} {verbo} la posicion {pos} "
-           f"del campeonato de pilotos de {year} con {pts} puntos")
+           f"del campeonato de {campeonato} de {year} con {pts} puntos")
     if wins and wins != "0":
         msg += f" y {wins} victorias"
     msg += "."
