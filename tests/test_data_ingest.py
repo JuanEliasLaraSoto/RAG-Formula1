@@ -195,13 +195,44 @@ def test_corpus_real_coherente_con_el_estado_de_la_temporada():
         if status["completed"]:
             continue
         del_season = [d for d in docs if d["metadata"].get("season") == season
-                      and d["metadata"].get("type") in ("standing", "champion")]
+                      and d["metadata"].get("type") in ("standing", "constructor_standing",
+                                                        "champion")]
         for d in del_season:
             assert "termino" not in d["text"], d["text"]
             if d["metadata"]["type"] == "champion":
                 # En curso: o lider o titulo clinchado, nunca "gano" a secas.
                 assert ("lidera" in d["text"]
                         or "se proclamo matematicamente campeon" in d["text"]), d["text"]
+
+
+def test_clasificacion_de_constructores_se_genera_como_la_de_pilotos():
+    # Un documento por equipo y temporada, con el mismo patron que la
+    # clasificacion de pilotos para que standing_lookup las lea igual.
+    races = [_race(1, "2026-03-08")] + [_race(n, f"2026-{3 + (n // 4):02d}-15") for n in range(2, 25)]
+    drivers = [_driver_standing("piloto_a", "Ana", "Alonso", 1, 25, 1),
+               _driver_standing("piloto_b", "Berto", "Bermudez", 2, 18, 0)]
+    teams = [_constructor_standing("equipo_a", "Equipo A", 1, 25, 1),
+             _constructor_standing("equipo_b", "Equipo B", 2, 18, 0)]
+    _use(_routes(races, drivers, teams))
+    today = "2026-03-10"
+
+    docs = data_ingest.constructor_standings_documents(SEASON, today=today)
+    assert len(docs) == 2
+    for doc in docs:
+        assert doc["metadata"]["type"] == "constructor_standing"
+        assert doc["metadata"]["name"] in ("Equipo A", "Equipo B")
+        assert "En el campeonato de constructores 2099," in doc["text"], doc["text"]
+        assert "termino" not in doc["text"], doc["text"]
+        assert "ocupa la posicion" in doc["text"], doc["text"]
+        assert "aun esta en curso" in doc["text"], doc["text"]
+    assert "Equipo A ocupa la posicion 1 con 25 puntos y 1 victorias" in docs[0]["text"]
+
+    # Temporada terminada: pasado y sin coletilla de "en curso".
+    races = [_race(n, f"2026-{3 + (n // 4):02d}-15") for n in range(1, 25)]
+    _use(_routes(races, drivers, teams))
+    docs = data_ingest.constructor_standings_documents(SEASON, today="2026-12-20")
+    assert all("termino en posicion" in d["text"] for d in docs)
+    assert all("aun esta en curso" not in d["text"] for d in docs)
 
 
 if __name__ == "__main__":
