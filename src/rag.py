@@ -87,6 +87,40 @@ _RAW_ALIASES = {
 ALIASES = {stem(k): [stem(t) for t in v.split()] for k, v in _RAW_ALIASES.items()}
 ALIAS_WEIGHT = 0.9
 
+# Nombres de carrera en espanol (o por circuito/ciudad) mapeados a los
+# tokens del nombre oficial en ingles que usan los documentos ("GP de
+# Espana" es el "Spanish Grand Prix"; "Abu Dabi" es "Abu Dhabi").
+# Solo para las respuestas calculadas de calendario: la busqueda sigue
+# con sus sinonimos.
+_RAW_GP_ALIASES = {
+    "espana": "spanish", "cataluna": "spanish",
+    "bahrein": "bahrain", "barein": "bahrain",
+    "dabi": "dhabi",
+    "hungria": "hungarian", "hungaroring": "hungarian",
+    "belgica": "belgian", "spa": "belgian",
+    "holanda": "dutch", "zandvoort": "dutch",
+    "italia": "italian",
+    "imola": "emilia romagna",
+    "japon": "japanese", "suzuka": "japanese",
+    "china": "chinese", "shanghai": "chinese",
+    "singapur": "singapore",
+    "azerbaiyan": "azerbaijan", "baku": "azerbaijan",
+    "austin": "united states", "estados": "united states", "unidos": "united states",
+    "interlagos": "sao paulo", "brasil": "sao paulo brazilian",
+    "canada": "canadian", "montreal": "canadian",
+    "australia": "australian", "melbourne": "australian",
+    "austria": "austrian", "spielberg": "austrian",
+    "silverstone": "british", "bretana": "british",
+    "arabia": "saudi arabian", "jeddah": "saudi arabian", "yeda": "saudi arabian",
+    "mexico": "mexico city",
+    "francia": "french",
+    "rusia": "russian", "sochi": "russian",
+    "turquia": "turkish", "estambul": "turkish",
+    "portugal": "portuguese", "portimao": "portuguese",
+    "estiria": "styrian",
+}
+GP_ALIASES = {stem(k): [stem(t) for t in v.split()] for k, v in _RAW_GP_ALIASES.items()}
+
 # Ajuste por temporada: si la consulta menciona un ano, los documentos con
 # metadata de esa temporada puntuan mas y los de otras temporadas, menos.
 SEASON_BOOST = 1.5
@@ -313,6 +347,26 @@ _CONSTRUCTOR_STANDING_RE = re.compile(
     r"(?: y (\d+) victorias)?")
 
 
+def _races_index(documents: list) -> list:
+    """(tokens distintivos, nombre, doc) de cada carrera del corpus.
+
+    Los tokens distintivos son los del nombre de la carrera menos los
+    genericos ("grand", "prix"): "vegas", "monaco", "monza"... Lo usan
+    las guardas de carrera concreta (_mentions_race) y las respuestas
+    calculadas de calendario (calendar_lookup).
+    """
+    races = []
+    for d in documents:
+        if d.metadata.get("type") != "race":
+            continue
+        m = re.search(r"^[Ee]l (.+?) de la temporada", d.text)
+        name = m.group(1) if m else d.id
+        distintivos = {tok for tok in tokenize(name)
+                       if tok not in ("grand", "prix") and len(tok) > 3}
+        races.append((distintivos, name, d))
+    return races
+
+
 def _mentions_race(question: str, documents: list) -> bool:
     """La consulta nombra una carrera concreta ("GP de Las Vegas", "gran
     premio de Monaco", "en Monza"), no una temporada.
@@ -325,16 +379,9 @@ def _mentions_race(question: str, documents: list) -> bool:
     q_tokens = set(tokenize(question))
     if "gp" in q_tokens or "gran premio" in q:
         return True
-    # Tokens distintivos de los nombres de carrera del corpus ("vegas",
-    # "monaco", "monza"...); se excluyen los genericos (grand, prix).
     distintivos = set()
-    for d in documents:
-        if d.metadata.get("type") != "race":
-            continue
-        m = re.search(r"^[Ee]l (.+?) de la temporada", d.text)
-        for tok in tokenize(m.group(1) if m else ""):
-            if tok not in ("grand", "prix") and len(tok) > 3:
-                distintivos.add(tok)
+    for dist, _, _ in _races_index(documents):
+        distintivos |= dist
     return bool(distintivos & q_tokens)
 
 
@@ -424,6 +471,137 @@ def standing_lookup(question: str, documents: list,
         msg += (f"\n\n(Datos indexados hasta el "
                 f"{coverage['ultima_carrera']}, {coverage['fecha']}.)")
     return msg
+
+
+def calendar_lookup(question: str, documents: list,
+                    coverage: dict | None = None) -> str | None:
+    """Respuestas calculadas de calendario, leyendo los documentos race.
+
+    Cubre tres consultas:
+    - "cuando fue el GP de Las Vegas [en 2025]": la fecha de la edicion
+      pedida (o de la mas reciente de los datos), con el ganador. Un ano
+      pedido sin esa carrera indexada es ausencia en los datos, no un
+      dato inventado: se dice que no consta y hasta donde llega la base
+      (una temporada en curso puede no haberla disputado aun).
+    - "cuantas carreras hay en 2026": el recuento de carreras indexadas
+      de la temporada; la ultima temporada, que puede ir incompleta,
+      lo declara con la cobertura. Con "gano"/ganador es terreno de
+      count_wins y aqui no se calcula.
+    - "cuando es la proxima carrera": los datos son de carreras ya
+      disputadas, asi que la respuesta honesta es hasta donde llegan.
+
+    Mismas reglas que el resto de respuestas calculadas: varios anos a
+    la vez no se calculan, un nombre de carrera ambiguo (tokens que
+    tocan a dos carreras distintas) cae al camino de busqueda y la
+    ultima temporada siempre declara su cobertura.
+    """
+    q = normalize(question)
+    q_tokens = set(tokenize(question))
+    races = _races_index(documents)
+    if not races:
+        return None
+    if len(extract_years(question)) > 1:
+        return None  # varios anos: no se elige uno en silencio
+    years = extract_years(question)
+    coverage = coverage if coverage is not None else corpus_coverage(documents)
+    seasons = sorted({str(d.metadata.get("season")) for _, _, d in races})
+
+    def nota_cobertura(msg: str, year: str) -> str:
+        if coverage and year == seasons[-1]:
+            msg += (f"\n\n(Datos indexados hasta el "
+                    f"{coverage['ultima_carrera']}, {coverage['fecha']}.")
+        return msg
+
+    def fecha_y_ganador(d) -> tuple:
+        f = _RACE_DATE_RE.search(d.text)
+        g = _RACE_WIN_RE.search(d.text)
+        return (f.group(0) if f else None,
+                f"{g.group(1)} con {g.group(2)}" if g else None)
+
+    def del_ano(year: str) -> list:
+        eds = [(fecha_y_ganador(d)[0], name, d) for dist, name, d in races
+               if str(d.metadata.get("season", "")) == year]
+        return sorted((e for e in eds if e[0]), key=lambda e: e[0])
+
+    def ausencia_ano(year: str, que: str) -> str:
+        if year < seasons[0] or year > seasons[-1]:
+            return (f"No tengo {que} de {year} en los datos: la base "
+                    f"cubre de la temporada {seasons[0]} a la {seasons[-1]}.")
+        eds = del_ano(year)
+        msg = (f"Segun los datos indexados, no consta {que} en {year}: "
+               f"de esa temporada van del {eds[0][1]} ({eds[0][0]}) "
+               f"al {eds[-1][1]} ({eds[-1][0]})")
+        return nota_cobertura(msg + ".", year)
+
+    # Proxima carrera: el futuro no esta en los datos.
+    if any(t.startswith("proxim") for t in q_tokens) and (
+            "carrera" in q_tokens or "premio" in q_tokens):
+        msg = ("Los datos indexados son de carreras ya disputadas, asi que "
+               "la proxima carrera no se puede saber de aqui: la base llega "
+               f"hasta la temporada {seasons[-1]}")
+        if coverage:
+            msg += (f" (ultima carrera indexada: "
+                    f"{coverage['ultima_carrera']}, {coverage['fecha']})")
+        return msg + "."
+
+    # Fecha de un GP nombrado. Los tokens de la consulta se expanden con
+    # los nombres en espanol de cada carrera ("Espana" -> "spanish").
+    if re.search(r"\bcuando\b", q) or "fecha" in q_tokens or "dia" in q_tokens:
+        expanded = set(q_tokens)
+        for t in q_tokens:
+            expanded.update(GP_ALIASES.get(t, ()))
+        matches = [(name, d) for dist, name, d in races if dist & expanded]
+        if years:
+            year = next(iter(years))
+            ed = [(n, d) for n, d in matches
+                  if str(d.metadata.get("season", "")) == year]
+            if len({n for n, _ in ed}) > 1:
+                return None  # nombre ambiguo ese ano: camino de busqueda
+            if not ed:
+                nombres = {n for n, _ in matches}
+                if len(nombres) > 1:
+                    return None
+                name = next(iter(nombres)) if nombres else None
+                return ausencia_ano(year, f"el {name}" if name else "esa carrera")
+            name, d = ed[0]
+            fecha, ganador = fecha_y_ganador(d)
+            msg = f"El {name} de {year} se disputo el {fecha}"
+            if ganador:
+                msg += f" (gano {ganador})"
+            return nota_cobertura(msg + ".", year)
+        nombres = {name for name, _ in matches}
+        if len(nombres) > 1:
+            return None  # nombre ambiguo: camino de busqueda
+        if matches:
+            name_r, d = max(matches, key=lambda t: str(t[1].metadata.get("season", "")))
+            year = str(d.metadata.get("season", ""))
+            fecha, ganador = fecha_y_ganador(d)
+            msg = (f"El {name_r} mas reciente en los datos es el de {year}: "
+                   f"se disputo el {fecha}")
+            if ganador:
+                msg += f" (gano {ganador})"
+            return nota_cobertura(msg + ".", year)
+
+    # Numero de carreras de una temporada (sin ganador: eso es count_wins).
+    cuenta = bool(re.search(r"\bcuant[ao]s?\b", q)) and (
+        "carrera" in q_tokens or "premio" in q_tokens)
+    if cuenta and not re.search(r"\bgan", q):
+        entity, _ = _resolve_entity(question, documents)
+        if entity is not None:
+            return None  # con protagonista no se fuerza: camino de busqueda
+        year = next(iter(years)) if years else seasons[-1]
+        eds = del_ano(year)
+        if not eds:
+            return ausencia_ano(year, "carreras")
+        if year == seasons[-1]:
+            msg = (f"Llevo indexadas {len(eds)} carreras de la temporada "
+                   f"{year}, hasta el {eds[-1][1]} ({eds[-1][0]})")
+            return nota_cobertura(msg + ".", year)
+        msg = (f"La temporada {year} tuvo {len(eds)} grandes premios en los "
+               f"datos, del {eds[0][1]} ({eds[0][0]}) "
+               f"al {eds[-1][1]} ({eds[-1][0]}).")
+        return msg
+    return None
 
 
 def diversify_enabled(explicit: bool | None) -> bool:
@@ -811,7 +989,8 @@ class F1Rag:
             }
         counting = count_wins(question, self.documents, coverage=self.coverage)
         standing = standing_lookup(question, self.documents, coverage=self.coverage)
-        calculado = counting or standing  # una consulta no dispara ambos
+        calendario = calendar_lookup(question, self.documents, coverage=self.coverage)
+        calculado = counting or standing or calendario  # una consulta no dispara dos
         prompt = build_prompt(question, results)
         if os.environ.get("OPENAI_API_KEY"):
             if calculado:
@@ -837,4 +1016,4 @@ class F1Rag:
                  "text": doc.text, "metadata": doc.metadata}
                 for doc, score in results
             ],
-        }
+}
