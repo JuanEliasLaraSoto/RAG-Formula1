@@ -59,7 +59,15 @@ pregunta ──> recuperacion (BM25 o embeddings) ──> fragmentos relevantes 
      La respuesta calculada es por temporada: una carrera concreta
      ("en que posicion quedo Norris en el GP de Las Vegas") o varios
      anos a la vez no se calculan y siguen el camino normal de
-     busqueda. Ademas, el top-k es variado por construccion: como mucho
+     busqueda. El calendario tambien se responde calculado: "cuando
+     fue el GP de Las Vegas [en 2025]" da la fecha de la edicion (con
+     el ganador; valen nombres en espanol: "GP de Espana", "Abu Dabi",
+     "Bahrein"...), "cuantas carreras hay en 2026" cuenta las carreras
+     indexadas de la temporada declarando hasta cual llegan los datos,
+     y "cuando es la proxima carrera" responde con honestidad: los
+     datos son de carreras ya disputadas, asi que dice hasta donde
+     llega la base. Un ano pedido sin esa carrera indexada es ausencia
+     en los datos, nunca una fecha inventada. Ademas, el top-k es variado por construccion: como mucho
      2 documentos del mismo tipo y temporada, para que una consulta amplia
      no devuelva la misma plantilla repetida (`RAG_DIVERSIFY=off` o
      `--no-diversify` lo desactivan).
