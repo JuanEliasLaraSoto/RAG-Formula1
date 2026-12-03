@@ -1016,4 +1016,4 @@ class F1Rag:
                  "text": doc.text, "metadata": doc.metadata}
                 for doc, score in results
             ],
-}
+        }
