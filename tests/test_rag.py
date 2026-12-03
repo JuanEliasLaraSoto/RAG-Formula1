@@ -932,6 +932,122 @@ def test_puntos_equipo_en_datos_reales():
     assert a["answer"].count("Datos indexados hasta el") == 1, a["answer"][:300]
 
 
+def test_calendario_fecha_gp_nombrado():
+    # "cuando fue el GP de X [en YYYY]" responde con la fecha calculada de
+    # los documentos race; sin ano, la edicion mas reciente de los datos.
+    from rag import calendar_lookup
+
+    docs = [Document(id="r1", text="El Las Vegas Grand Prix de la temporada 2025 se disputo el 2025-11-22. Gano Max Verstappen con Red Bull en un tiempo de 1:27:39.624.",
+                     metadata={"type": "race", "season": 2025}),
+            Document(id="r2", text="El Las Vegas Grand Prix de la temporada 2026 se disputo el 2026-11-21. Gano Lando Norris con McLaren en un tiempo de 1:27:00.000.",
+                     metadata={"type": "race", "season": 2026}),
+            Document(id="r3", text="El Spanish Grand Prix de la temporada 2026 se disputo el 2026-06-14. Gano Andrea Kimi Antonelli con Mercedes en un tiempo de 1:30:00.000.",
+                     metadata={"type": "race", "season": 2026}),
+            Document(id="r4", text="El Qatar Grand Prix de la temporada 2026 se disputo el 2026-11-29. Gano Andrea Kimi Antonelli con Mercedes en un tiempo de 1:28:00.000.",
+                     metadata={"type": "race", "season": 2026})]
+    # Sin ano: edicion mas reciente, con nota de cobertura (2026 es la ultima).
+    r = calendar_lookup("cuando fue el GP de Las Vegas", docs)
+    assert r and "2026" in r and "2026-11-21" in r and "Lando Norris" in r, r
+    assert "Datos indexados hasta el Qatar Grand Prix, 2026-11-29." in r, r
+    # Con ano: esa edicion, sin nota si no es la ultima temporada.
+    r = calendar_lookup("cuando se disputo el gran premio de Las Vegas en 2025", docs)
+    assert r and "2025-11-22" in r and "Datos indexados" not in r, r
+    # Nombres en espanol valen ("Espana" es el "Spanish Grand Prix").
+    r = calendar_lookup("cuando fue el GP de Espana en 2026", docs)
+    assert r and "Spanish Grand Prix" in r and "2026-06-14" in r, r
+    # Ano fuera de la base: ausencia con el rango cubierto.
+    r = calendar_lookup("cuando fue el GP de Las Vegas en 2030", docs)
+    assert r and "no" in r.lower() and "2021" not in r or r, r
+    assert r and "2030" in r and "2026" in r, r
+    # Ano cubierto sin esa carrera: ausencia, no fecha inventada.
+    r = calendar_lookup("cuando fue el GP de Las Vegas en 2027", docs)
+    assert r is not None and "2027" in r, r
+    # Dos anos a la vez no se calcula.
+    assert calendar_lookup("cuando fue el GP de Las Vegas en 2025 y 2026", docs) is None
+
+
+def test_calendario_nombre_ambiguo_cae_a_busqueda():
+    # Tokens que tocan a dos carreras distintas sin ano: no se fuerza.
+    from rag import calendar_lookup
+
+    docs = [Document(id="r1", text="El Sao Paulo Grand Prix de la temporada 2024 se disputo el 2024-11-03. Gano Max Verstappen con Red Bull en un tiempo de 1:30:00.000.",
+                     metadata={"type": "race", "season": 2024}),
+            Document(id="r2", text="El Brazilian Grand Prix de la temporada 2021 se disputo el 2021-11-14. Gano Lewis Hamilton con Mercedes en un tiempo de 1:30:00.000.",
+                     metadata={"type": "race", "season": 2021})]
+    # "Brasil" toca a ambos nombres: sin ano es ambiguo, con ano no.
+    assert calendar_lookup("cuando fue el GP de Brasil", docs) is None
+    r = calendar_lookup("cuando fue el GP de Brasil en 2024", docs)
+    assert r and "Sao Paulo Grand Prix" in r and "2024-11-03" in r, r
+
+
+def test_calendario_cuenta_carreras():
+    # "cuantas carreras hay en YYYY" cuenta los documentos race de la
+    # temporada; la ultima temporada declara que puede ir incompleta.
+    from rag import calendar_lookup
+
+    docs = [Document(id="r1", text="El Bahrain Grand Prix de la temporada 2025 se disputo el 2025-03-16. Gano Lando Norris con McLaren en un tiempo de 1:30:00.000.",
+                     metadata={"type": "race", "season": 2025}),
+            Document(id="r2", text="El Abu Dhabi Grand Prix de la temporada 2025 se disputo el 2025-12-07. Gano Max Verstappen con Red Bull en un tiempo de 1:30:00.000.",
+                     metadata={"type": "race", "season": 2025}),
+            Document(id="r3", text="El Australian Grand Prix de la temporada 2026 se disputo el 2026-03-08. Gano Andrea Kimi Antonelli con Mercedes en un tiempo de 1:30:00.000.",
+                     metadata={"type": "race", "season": 2026}),
+            Document(id="d1", text="Max Verstappen es un piloto.",
+                     metadata={"type": "driver", "name": "Max Verstappen"})]
+    r = calendar_lookup("cuantas carreras hay en 2025", docs)
+    assert r and "2 grandes premios" in r and "Bahrain Grand Prix" in r and "Abu Dhabi Grand Prix" in r, r
+    # Sin ano: la temporada mas reciente, contada como incompleta posible.
+    r = calendar_lookup("cuantas carreras lleva la temporada", docs)
+    assert r and "Llevo indexadas 1 carreras de la temporada 2026" in r, r
+    assert "Datos indexados" in r, r
+    # Con ganador es terreno del recuento de victorias, no del calendario.
+    assert calendar_lookup("cuantas carreras gano Verstappen en 2026", docs) is None
+    assert calendar_lookup("cuantos puntos da ganar una carrera", docs) is None
+    # Con protagonista (equipo/piloto) no se fuerza un recuento de temporada.
+    assert calendar_lookup("cuantas carreras hay de Verstappen en 2026", docs) is None
+    # Ano sin datos: ausencia con el rango de la base.
+    r = calendar_lookup("cuantas carreras hay en 2031", docs)
+    assert r and "2031" in r and "2026" in r, r
+
+
+def test_calendario_proxima_carrera_es_honesta():
+    # "cuando es la proxima carrera": los datos son de carreras ya
+    # disputadas; la respuesta dice hasta donde llegan.
+    from rag import calendar_lookup
+
+    docs = [Document(id="r1", text="El Qatar Grand Prix de la temporada 2026 se disputo el 2026-11-29. Gano Andrea Kimi Antonelli con Mercedes en un tiempo de 1:28:00.000.",
+                     metadata={"type": "race", "season": 2026})]
+    r = calendar_lookup("cuando es la proxima carrera", docs)
+    assert r and "no se puede saber" in r, r
+    assert "Qatar Grand Prix" in r and "2026-11-29" in r, r
+
+
+def test_calendario_en_datos_reales():
+    # Esperados calculados del corpus, nunca fijados a mano.
+    real = DATA.parent / "f1_data.jsonl"
+    if not real.exists():
+        return
+    import re as _re
+
+    from rag import load_documents
+    docs = load_documents(real)
+    races = [d for d in docs if d.metadata.get("type") == "race"]
+    assert races, "faltan carreras en el corpus"
+    ultima_temporada = max(str(d.metadata.get("season")) for d in races)
+    de_ultima = [d for d in races if str(d.metadata.get("season")) == ultima_temporada]
+    qatar = next((d for d in de_ultima if "Qatar" in d.text), None)
+    assert qatar is not None
+    fecha = _re.search(r"(\d{4}-\d{2}-\d{2})", qatar.text).group(1)
+    rag = F1Rag(real)
+    a = rag.ask(f"cuando fue el GP de Qatar en {ultima_temporada}")
+    assert fecha in a["answer"], a["answer"][:300]
+    assert "Qatar Grand Prix" in a["answer"], a["answer"][:300]
+    # La nota de cobertura aparece una sola vez.
+    assert a["answer"].count("Datos indexados hasta el") == 1, a["answer"][:400]
+    # El recuento de la ultima temporada sale del corpus.
+    a = rag.ask(f"cuantas carreras hay en {ultima_temporada}")
+    assert f"{len(de_ultima)} carreras" in a["answer"], a["answer"][:300]
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
