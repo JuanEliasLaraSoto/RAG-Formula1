@@ -1048,6 +1048,49 @@ def test_calendario_en_datos_reales():
     assert f"{len(de_ultima)} carreras" in a["answer"], a["answer"][:300]
 
 
+def test_calendario_fecha_de_titulo_va_al_camino_normal():
+    # "cuando se proclamo campeon X en 2026" no es una pregunta de fecha
+    # de carrera: sin intencion positiva de carrera (palabra de carrera o
+    # token que case con una carrera), calendar_lookup no responde ni fecha
+    # ni ausencia calculada, y la consulta sigue el camino normal.
+    from rag import BM25Index, calendar_lookup, corpus_coverage
+
+    docs = [Document(id="r1", text="El Australian Grand Prix de la temporada 2026 se disputo el 2026-03-08. Gano Andrea Kimi Antonelli con Mercedes en un tiempo de 1:30:00.000.",
+                     metadata={"type": "race", "season": 2026}),
+            Document(id="c1", text="Andrea Kimi Antonelli (Mercedes) se proclamo matematicamente campeon del mundo de pilotos de Formula 1 de 2026 tras la carrera 19 de 23.",
+                     metadata={"type": "champion", "season": 2026, "name": "Andrea Kimi Antonelli"}),
+            Document(id="d1", text="Andrea Kimi Antonelli es un piloto.",
+                     metadata={"type": "driver", "name": "Andrea Kimi Antonelli"})]
+    assert calendar_lookup("cuando se proclamo campeon Antonelli en 2026", docs) is None
+    assert calendar_lookup("cuando gano el mundial Mercedes en 2026", docs) is None
+    assert calendar_lookup("en que fecha se decidio el campeonato de 2026", docs) is None
+    # Y la pregunta de carrera con intencion positiva sigue respondiendo.
+    r = calendar_lookup("cuando fue el GP de Australia en 2026", docs)
+    assert r and "2026-03-08" in r, r
+    # End to end: la fecha del titulo no es pisada por el calendario.
+    rag = F1Rag.__new__(F1Rag)
+    rag.documents = docs
+    rag.index = BM25Index(docs)
+    rag.coverage = corpus_coverage(docs)
+    a = rag.ask("cuando se proclamo campeon Antonelli en 2026")
+    assert "no consta" not in a["answer"], a["answer"][:300]
+
+
+def test_calendario_hueco_interior_es_ausencia_sin_error():
+    # Un corpus parcial con una temporada interior sin carreras fechadas
+    # responde ausencia de datos, nunca una excepcion.
+    from rag import calendar_lookup
+
+    docs = [Document(id="r1", text="El Bahrain Grand Prix de la temporada 2023 se disputo el 2023-03-05. Gano Max Verstappen con Red Bull en un tiempo de 1:30:00.000.",
+                     metadata={"type": "race", "season": 2023}),
+            Document(id="r2", text="El Monaco Grand Prix de la temporada 2025 se disputo el 2025-05-25. Gano Lando Norris con McLaren en un tiempo de 1:30:00.000.",
+                     metadata={"type": "race", "season": 2025})]
+    r = calendar_lookup("cuando fue el GP de Monaco en 2024", docs)
+    assert r and "2024" in r and "2023" in r and "2025" in r, r
+    r = calendar_lookup("cuantas carreras hay en 2024", docs)
+    assert r and "2024" in r, r
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
