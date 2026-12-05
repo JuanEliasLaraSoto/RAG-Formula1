@@ -67,7 +67,10 @@ pregunta ──> recuperacion (BM25 o embeddings) ──> fragmentos relevantes 
      y "cuando es la proxima carrera" responde con honestidad: los
      datos son de carreras ya disputadas, asi que dice hasta donde
      llega la base. Un ano pedido sin esa carrera indexada es ausencia
-     en los datos, nunca una fecha inventada. Ademas, el top-k es variado por construccion: como mucho
+     en los datos, nunca una fecha inventada. Y el calendario solo
+     responde cuando la pregunta es de carrera: "cuando se proclamo
+     campeon Antonelli" sigue el camino normal de busqueda, que es
+     donde esta el fechado del titulo. Ademas, el top-k es variado por construccion: como mucho
      2 documentos del mismo tipo y temporada, para que una consulta amplia
      no devuelva la misma plantilla repetida (`RAG_DIVERSIFY=off` o
      `--no-diversify` lo desactivan).
