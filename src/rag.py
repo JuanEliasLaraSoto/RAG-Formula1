@@ -99,7 +99,7 @@ _RAW_GP_ALIASES = {
     "hungria": "hungarian", "hungaroring": "hungarian",
     "belgica": "belgian", "spa": "belgian",
     "holanda": "dutch", "zandvoort": "dutch",
-    "italia": "italian",
+    "italia": "italian", "monza": "italian",
     "imola": "emilia romagna",
     "japon": "japanese", "suzuka": "japanese",
     "china": "chinese", "shanghai": "chinese",
@@ -528,6 +528,12 @@ def calendar_lookup(question: str, documents: list,
             return (f"No tengo {que} de {year} en los datos: la base "
                     f"cubre de la temporada {seasons[0]} a la {seasons[-1]}.")
         eds = del_ano(year)
+        if not eds:
+            # Temporada interior sin carreras fechadas: hueco en los
+            # datos, no un error.
+            return (f"No tengo carreras indexadas de {year} en los datos: "
+                    f"la base cubre de la temporada {seasons[0]} "
+                    f"a la {seasons[-1]}.")
         msg = (f"Segun los datos indexados, no consta {que} en {year}: "
                f"de esa temporada van del {eds[0][1]} ({eds[0][0]}) "
                f"al {eds[-1][1]} ({eds[-1][0]})")
@@ -551,6 +557,17 @@ def calendar_lookup(question: str, documents: list,
         for t in q_tokens:
             expanded.update(GP_ALIASES.get(t, ()))
         matches = [(name, d) for dist, name, d in races if dist & expanded]
+        # Intencion positiva de carrera: sin una palabra de carrera
+        # ("gp", "gran premio", "carrera") ni un token que case con una
+        # carrera del corpus, la consulta es de otra cosa (p. ej. "cuando
+        # se proclamo campeon X") y sigue el camino normal. Las preguntas
+        # de titulo no son de fecha de carrera aunque nombren un lugar.
+        palabra_carrera = ("gp" in q_tokens or "premio" in q_tokens
+                           or "carrera" in q_tokens)
+        pregunta_de_titulo = any(t in q_tokens for t in
+                                 ("campeon", "campeonato", "titulo", "mundial"))
+        if not palabra_carrera and (not matches or pregunta_de_titulo):
+            return None
         if years:
             year = next(iter(years))
             ed = [(n, d) for n, d in matches
