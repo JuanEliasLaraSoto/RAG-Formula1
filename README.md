@@ -56,6 +56,15 @@ pregunta ──> recuperacion (BM25 o embeddings) ──> fragmentos relevantes 
      temporada declara su cobertura. Lo mismo vale para los equipos,
      que leen la clasificacion de constructores indexada ("cuantos
      puntos tiene Mercedes", "en que posicion va Ferrari en 2026").
+     Las comparaciones cara a cara ("quien va por delante, Norris o
+     Verstappen, en 2026", "quien quedo mejor, Ferrari o McLaren")
+     tambien se calculan: leen la clasificacion de la temporada pedida
+     (o la mas reciente de los datos, declarandolo) y dicen quien va o
+     quedo por delante y con que ventaja de puntos. Hacen falta
+     exactamente dos referentes con clasificacion en esa temporada y,
+     si el nombre vale para dos personas, la temporada los desempata;
+     si uno de los dos no tiene clasificacion ese ano, la respuesta lo
+     dice como ausencia de datos, sin forzar la comparacion.
      La respuesta calculada es por temporada: una carrera concreta
      ("en que posicion quedo Norris en el GP de Las Vegas") o varios
      anos a la vez no se calculan y siguen el camino normal de
