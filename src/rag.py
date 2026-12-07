@@ -134,6 +134,16 @@ RECENCY_TERMS = {"ultimo", "ultima", "reciente", "actual", "vigente"}
 RACE_RECENCY_BOOST = 4.0
 _RACE_DATE_RE = re.compile(r"\b(?:19|20)\d{2}-\d{2}-\d{2}\b")
 
+# "El campeon" a secas se refiere al campeonato de pilotos; el de
+# constructores se pide con "constructores", "escuderia" o "equipo".
+# Con la palabra "campeon" en la consulta y sin esos terminos, la ficha
+# del campeon de pilotos pesa un poco mas que la de constructores (que
+# ademas repite "campeon" en su cierre y es un poco mas corta, dos
+# casualidades que si no la pondrian por delante en un empate de BM25).
+DRIVERS_CHAMPION_BOOST = 1.1
+CONSTRUCTOR_TERMS = {"constructores", "escuderia", "escuderias",
+                     "equipo", "equipos", "constructor"}
+
 
 def extract_years(text: str) -> set[str]:
     """Anos (19xx/20xx) mencionados en un texto, como strings."""
@@ -621,6 +631,124 @@ def calendar_lookup(question: str, documents: list,
     return None
 
 
+def head_to_head(question: str, documents: list,
+                 coverage: dict | None = None) -> str | None:
+    """Comparativa calculada entre dos pilotos (o dos equipos) de una
+    temporada: "quien quedo por delante, Norris o Piastri en 2026".
+
+    Mismas reglas que standing_lookup, de la que hereda las filas: una
+    carrera concreta o varios anos a la vez caen al camino de busqueda,
+    sin ano se usa la temporada mas reciente de los datos y la ultima
+    temporada declara su cobertura. Sin forzar nunca: hacen falta
+    EXACTAMENTE dos referentes con fila en la clasificacion de esa
+    temporada (la temporada desempata, como con Kimi; si aun asi hay
+    mas de dos, o menos, no se calcula).
+    """
+    q = normalize(question)
+    q_tokens = set(tokenize(question))
+    comparativa = ("delante" in q_tokens or "encima" in q_tokens
+                   or "mejor" in q_tokens or "peor" in q_tokens
+                   or "vs" in q_tokens or "versus" in q_tokens
+                   or "cara" in q_tokens
+                   or any(t.startswith("compar") for t in q_tokens))
+    if not comparativa:
+        return None
+    if _mentions_race(question, documents):
+        return None  # una carrera concreta va por el camino de busqueda
+    years = extract_years(question)
+    if len(years) > 1:
+        return None  # varios anos: no se elige uno en silencio
+
+    # Referentes de la consulta, con los apodos expandidos como en
+    # _resolve_entity.
+    expanded = set(q_tokens)
+    for t in q_tokens:
+        expanded.update(ALIASES.get(t, ()))
+    drivers = {d.metadata["name"] for d in documents
+               if d.metadata.get("type") == "driver" and d.metadata.get("name")}
+    teams = {d.metadata["name"] for d in documents
+             if d.metadata.get("type") in ("constructor", "team")
+             and d.metadata.get("name")}
+
+    def matches(names: set) -> list:
+        return sorted(n for n in names
+                      if any(tok in expanded for tok in tokenize(n)
+                             if len(tok) > 3))
+
+    coverage = coverage if coverage is not None else corpus_coverage(documents)
+
+    def fila(doc_type: str, patron, year: str, nombre: str):
+        for d in documents:
+            if d.metadata.get("type") != doc_type:
+                continue
+            if str(d.metadata.get("season", "")) != year:
+                continue
+            m = patron.search(d.text)
+            if m and m.group(2) == nombre:
+                return m
+        return None
+
+    # Sin ano, la temporada mas reciente de los datos.
+    es_equipo = None
+    if len(matches(drivers)) >= 2:
+        doc_type, patron, campeonato = "standing", _STANDING_RE, "pilotos"
+        es_equipo = False
+    elif len(matches(teams)) >= 2:
+        doc_type, patron, campeonato = ("constructor_standing",
+                                        _CONSTRUCTOR_STANDING_RE,
+                                        "constructores")
+        es_equipo = True
+    else:
+        return None  # sin dos referentes no hay comparativa
+    seasons = sorted({str(d.metadata.get("season")) for d in documents
+                      if d.metadata.get("type") == doc_type})
+    if not seasons:
+        return None
+    year = next(iter(years)) if years else seasons[-1]
+    if years and year not in seasons:
+        msg = (f"No tengo clasificacion indexada de {year} en los datos: "
+               f"la base llega hasta la temporada {seasons[-1]}")
+        if coverage:
+            msg += (f" (ultima carrera indexada: "
+                    f"{coverage['ultima_carrera']}, {coverage['fecha']})")
+        return msg + "."
+
+    candidatos = matches(teams if es_equipo else drivers)
+    # La temporada desempata ("Kimi" en 2026 es Antonelli): solo cuentan
+    # los que tienen fila en la clasificacion de ese ano.
+    con_fila = [(n, fila(doc_type, patron, year, n)) for n in candidatos]
+    con_fila = [(n, m) for n, m in con_fila if m]
+    if len(con_fila) == 1:
+        return (f"Segun los datos indexados, de esa pareja solo "
+                f"{con_fila[0][0]} aparece en la clasificacion de "
+                f"{campeonato} de {year}: el otro no tiene fila "
+                f"indexada, asi que no hay comparativa que calcular.")
+    if len(con_fila) != 2:
+        return None  # ambiguo o sin datos: no se fuerza
+
+    (na, ma), (nb, mb) = con_fila
+    if int(ma.group(4)) > int(mb.group(4)):  # mejor posicion primero
+        (na, ma), (nb, mb) = (nb, mb), (na, ma)
+    en_curso = ma.group(3).startswith("ocupa")
+    if en_curso:
+        msg = (f"Segun los datos indexados, en {year} {na} va por delante "
+               f"de {nb} en el campeonato de {campeonato}: ocupa la "
+               f"posicion {ma.group(4)} con {ma.group(5)} puntos, frente a "
+               f"la posicion {mb.group(4)} con {mb.group(5)} puntos")
+    else:
+        msg = (f"Segun los datos indexados, en {year} {na} quedo por "
+               f"delante de {nb} en el campeonato de {campeonato}: termino "
+               f"en la posicion {ma.group(4)} con {ma.group(5)} puntos, "
+               f"frente a la posicion {mb.group(4)} con {mb.group(5)} puntos")
+    if ma.group(6) and ma.group(6) != "0":
+        msg += f" (victorias: {ma.group(6)} de {na}, {mb.group(6) or '0'} de {nb})"
+    msg += "."
+    if coverage and year == seasons[-1]:
+        msg += (f"\n\n(Datos indexados hasta el "
+                f"{coverage['ultima_carrera']}, {coverage['fecha']}.")
+    return msg
+
+
 def diversify_enabled(explicit: bool | None) -> bool:
     """Diversificacion MMR activa por defecto; RAG_DIVERSIFY=off la quita."""
     if explicit is not None:
@@ -735,6 +863,12 @@ class BM25Index:
                     season = str(doc.metadata.get("season", ""))
                     if season:
                         score *= SEASON_BOOST if season in years else SEASON_DAMP
+                # "El campeon" sin mas: el de pilotos, no el de constructores.
+                if ("campeon" in q_terms
+                        and not (q_terms & CONSTRUCTOR_TERMS)
+                        and doc.metadata.get("type") == "champion"
+                        and "-drivers" in doc.id):
+                    score *= DRIVERS_CHAMPION_BOOST
                 scored.append([doc, score, rdate])
         if recency:
             # La carrera mas reciente ENTRE las que encajan con la consulta:
@@ -1007,7 +1141,8 @@ class F1Rag:
         counting = count_wins(question, self.documents, coverage=self.coverage)
         standing = standing_lookup(question, self.documents, coverage=self.coverage)
         calendario = calendar_lookup(question, self.documents, coverage=self.coverage)
-        calculado = counting or standing or calendario  # una consulta no dispara dos
+        cara_a_cara = head_to_head(question, self.documents, coverage=self.coverage)
+        calculado = (counting or standing or calendario or cara_a_cara)  # una consulta no dispara dos
         prompt = build_prompt(question, results)
         if os.environ.get("OPENAI_API_KEY"):
             if calculado:
