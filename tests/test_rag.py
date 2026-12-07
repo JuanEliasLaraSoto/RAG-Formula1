@@ -1091,6 +1091,131 @@ def test_calendario_hueco_interior_es_ausencia_sin_error():
     assert r and "2024" in r, r
 
 
+def test_cara_a_cara_pilotos_y_equipos():
+    # "quien quedo por delante, X o Y" compara las filas de la
+    # clasificacion de la temporada, con el que fue mejor primero.
+    from rag import head_to_head
+
+    docs = [Document(id="s1", text="En el campeonato de pilotos 2025, Lando Norris termino en posicion 1 con 423 puntos y 7 victorias.",
+                     metadata={"type": "standing", "season": 2025}),
+            Document(id="s2", text="En el campeonato de pilotos 2025, Max Verstappen termino en posicion 2 con 421 puntos y 8 victorias.",
+                     metadata={"type": "standing", "season": 2025}),
+            Document(id="s3", text="En el campeonato de pilotos 2026, Andrea Kimi Antonelli ocupa la posicion 1 con 442 puntos y 10 victorias tras la carrera 23 de 23 (Abu Dhabi Grand Prix, 2026-12-06), a fecha de 2026-12-07. La temporada aun esta en curso.",
+                     metadata={"type": "standing", "season": 2026}),
+            Document(id="s4", text="En el campeonato de pilotos 2026, Lando Norris ocupa la posicion 4 con 284 puntos y 3 victorias tras la carrera 23 de 23 (Abu Dhabi Grand Prix, 2026-12-06), a fecha de 2026-12-07. La temporada aun esta en curso.",
+                     metadata={"type": "standing", "season": 2026}),
+            Document(id="cs1", text="En el campeonato de constructores 2025, McLaren termino en posicion 1 con 833 puntos y 14 victorias.",
+                     metadata={"type": "constructor_standing", "season": 2025, "name": "McLaren"}),
+            Document(id="cs2", text="En el campeonato de constructores 2025, Ferrari termino en posicion 4 con 398 puntos y 0 victorias.",
+                     metadata={"type": "constructor_standing", "season": 2025, "name": "Ferrari"}),
+            Document(id="r1", text="El Abu Dhabi Grand Prix de la temporada 2026 se disputo el 2026-12-06. Gano Max Verstappen con Red Bull en un tiempo de 1:25:00.000.",
+                     metadata={"type": "race", "season": 2026}),
+            Document(id="d1", text="Lando Norris es un piloto.", metadata={"type": "driver", "name": "Lando Norris"}),
+            Document(id="d2", text="Max Verstappen es un piloto.", metadata={"type": "driver", "name": "Max Verstappen"}),
+            Document(id="d3", text="Andrea Kimi Antonelli es un piloto.", metadata={"type": "driver", "name": "Andrea Kimi Antonelli"}),
+            Document(id="c1", text="McLaren es un equipo.", metadata={"type": "constructor", "name": "McLaren"}),
+            Document(id="c2", text="Ferrari es un equipo.", metadata={"type": "constructor", "name": "Ferrari"})]
+    # Temporada cerrada, orden correcto aunque la pregunta los de al reves.
+    r = head_to_head("quien quedo por delante, Verstappen o Norris en 2025", docs)
+    assert r and "Lando Norris quedo por delante de Max Verstappen" in r, r
+    assert "posicion 1 con 423 puntos" in r and "posicion 2 con 421 puntos" in r, r
+    assert "Datos indexados" not in r, r  # temporada cerrada: sin nota
+    # Sin ano: ultima temporada, en presente y con nota de cobertura.
+    r = head_to_head("quien va mejor, Norris o Antonelli", docs)
+    assert r and "Andrea Kimi Antonelli va por delante de Lando Norris" in r, r
+    assert "Datos indexados hasta el Abu Dhabi Grand Prix, 2026-12-06." in r, r
+    # Equipos: campeonato de constructores.
+    r = head_to_head("quien quedo por delante, Ferrari o McLaren en 2025", docs)
+    assert r and "McLaren quedo por delante de Ferrari" in r, r
+    assert "campeonato de constructores" in r, r
+    # Guardas: carrera concreta, dos anos y un solo nombre no se calculan.
+    assert head_to_head("quien quedo por delante en el GP de Abu Dabi, Norris o Antonelli", docs) is None
+    assert head_to_head("quien quedo por delante, Norris o Verstappen en 2025 y 2026", docs) is None
+    assert head_to_head("quien quedo por delante, Norris", docs) is None
+    # Ano sin clasificacion: ausencia con el rango de la base.
+    r = head_to_head("quien quedo por delante, Norris o Verstappen en 2031", docs)
+    assert r and "2031" in r and "2026" in r, r
+    # Pareja con un solo miembro clasificado: se dice, no se inventa.
+    r = head_to_head("quien quedo por delante, Norris o Verstappen en 2026", docs)
+    assert r and "solo Lando Norris aparece" in r, r
+
+
+def test_cara_a_cara_ambigua_no_se_fuerza():
+    # Un nombre compartido por dos pilotos CON fila esa temporada: la
+    # temporada ya no desempata y la comparativa no se calcula.
+    from rag import head_to_head
+
+    docs = [Document(id="s1", text="En el campeonato de pilotos 2026, Andrea Kimi Antonelli ocupa la posicion 1 con 442 puntos y 10 victorias tras la carrera 23 de 23 (Abu Dhabi Grand Prix, 2026-12-06), a fecha de 2026-12-07. La temporada aun esta en curso.",
+                     metadata={"type": "standing", "season": 2026}),
+            Document(id="s2", text="En el campeonato de pilotos 2026, Kimi Raikkonen ocupa la posicion 9 con 50 puntos y 0 victorias tras la carrera 23 de 23 (Abu Dhabi Grand Prix, 2026-12-06), a fecha de 2026-12-07. La temporada aun esta en curso.",
+                     metadata={"type": "standing", "season": 2026}),
+            Document(id="s3", text="En el campeonato de pilotos 2026, Lando Norris ocupa la posicion 4 con 284 puntos y 3 victorias tras la carrera 23 de 23 (Abu Dhabi Grand Prix, 2026-12-06), a fecha de 2026-12-07. La temporada aun esta en curso.",
+                     metadata={"type": "standing", "season": 2026}),
+            Document(id="r1", text="El Abu Dhabi Grand Prix de la temporada 2026 se disputo el 2026-12-06. Gano Max Verstappen con Red Bull en un tiempo de 1:25:00.000.",
+                     metadata={"type": "race", "season": 2026}),
+            Document(id="d1", text="Kimi Raikkonen es un piloto.", metadata={"type": "driver", "name": "Kimi Raikkonen"}),
+            Document(id="d2", text="Andrea Kimi Antonelli es un piloto.", metadata={"type": "driver", "name": "Andrea Kimi Antonelli"}),
+            Document(id="d3", text="Lando Norris es un piloto.", metadata={"type": "driver", "name": "Lando Norris"})]
+    # "Kimi" toca a dos pilotos con fila en 2026: tres candidatos, no se fuerza.
+    assert head_to_head("quien quedo por delante, Kimi o Norris en 2026", docs) is None
+    # Con el apellido si se calcula (desempata a Antonelli).
+    r = head_to_head("quien quedo por delante, Antonelli o Norris en 2026", docs)
+    assert r and "Andrea Kimi Antonelli" in r and "Lando Norris" in r, r
+
+
+def test_cara_a_cara_en_datos_reales():
+    # Esperados calculados del corpus, nunca fijados a mano.
+    real = DATA.parent / "f1_data.jsonl"
+    if not real.exists():
+        return
+    import re as _re
+
+    from rag import load_documents
+    docs = load_documents(real)
+    temporadas = sorted(str(d.metadata.get("season")) for d in docs
+                        if d.metadata.get("type") == "standing")
+    ultima = temporadas[-1]
+    filas = []
+    for d in docs:
+        if d.metadata.get("type") == "standing" and str(d.metadata.get("season")) == ultima:
+            m = _re.search(r", (.+?) (?:ocupa la posicion|termino en posicion) (\d+) con ([\d.]+) puntos", d.text)
+            if m:
+                filas.append((int(m.group(2)), m.group(1), m.group(3)))
+    filas.sort()
+    assert len(filas) >= 2, "faltan filas de clasificacion en el corpus"
+    (pa, na, ptsa), (pb, nb, ptsb) = filas[0], filas[1]
+    rag = F1Rag(real)
+    # La pregunta los nombra al reves a posta: la respuesta los ordena.
+    a = rag.ask(f"quien quedo por delante en {ultima}, {nb} o {na}")
+    assert na in a["answer"] and nb in a["answer"], a["answer"][:300]
+    assert a["answer"].index(na) < a["answer"].index(nb), a["answer"][:300]
+    assert f"posicion {pa}" in a["answer"] and f"posicion {pb}" in a["answer"], a["answer"][:300]
+    assert a["answer"].count("Datos indexados hasta el") == 1, a["answer"][:400]
+
+
+def test_campeon_a_secas_es_el_de_pilotos():
+    # "El campeon" sin mas se refiere al de pilotos; solo cuando la
+    # consulta habla de constructores/escuderia/equipo gana esa ficha.
+    from rag import BM25Index, Document
+    docs = [Document(id="champion-2026-drivers",
+                     text="Andrea Kimi Antonelli (Mercedes) gano el campeonato del mundo de "
+                          "pilotos de Formula 1 de 2026 con 442 puntos y 10 victorias. "
+                          "Es el campeon del mundo de F1 de 2026.",
+                     metadata={"type": "champion", "season": 2026}),
+            Document(id="champion-2026-constructors",
+                     text="Mercedes gano el campeonato del mundo de constructores de "
+                          "Formula 1 de 2026 con 736 puntos y 13 victorias. "
+                          "Es el campeon del mundo de constructores de F1 de 2026.",
+                     metadata={"type": "champion", "season": 2026})]
+    index = BM25Index(docs)
+    r = index.search("quien es el campeon mas reciente", top_k=1)
+    assert r and r[0][0].id == "champion-2026-drivers", r[0][0].id
+    r = index.search("quien es el campeon de constructores", top_k=1)
+    assert r and r[0][0].id == "champion-2026-constructors", r[0][0].id
+    r = index.search("que escuderia fue campeona", top_k=1)
+    assert r and r[0][0].id == "champion-2026-constructors", r[0][0].id
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
