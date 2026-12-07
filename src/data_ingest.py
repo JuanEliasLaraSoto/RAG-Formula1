@@ -264,7 +264,8 @@ def champion_documents(season: int, status: dict | None = None,
         if status["completed"]:
             text = (
                 f"{con['name']} gano el campeonato del mundo de constructores de "
-                f"Formula 1 de {season} con {s['points']} puntos y {s['wins']} victorias."
+                f"Formula 1 de {season} con {s['points']} puntos y {s['wins']} victorias. "
+                f"Es el campeon del mundo de constructores de F1 de {season}."
             )
         elif title_clinched(standings, status, "constructors"):
             contexto, restantes = _contexto_clinch(season, status, "constructors")
