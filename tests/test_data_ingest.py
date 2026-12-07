@@ -92,6 +92,7 @@ def test_temporada_terminada_describe_campeon():
     assert "gano el campeonato del mundo de pilotos" in champs[f"champion-{SEASON}-drivers"]
     assert f"Es el campeon del mundo de F1 de {SEASON}." in champs[f"champion-{SEASON}-drivers"]
     assert "Equipo A gano el campeonato del mundo de constructores" in champs[f"champion-{SEASON}-constructors"]
+    assert f"Es el campeon del mundo de constructores de F1 de {SEASON}." in champs[f"champion-{SEASON}-constructors"]
 
     standings = data_ingest.standings_documents(SEASON, today=today)
     assert any("termino en posicion 1" in d["text"] for d in standings)
