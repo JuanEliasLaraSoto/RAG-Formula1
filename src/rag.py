@@ -639,10 +639,13 @@ def head_to_head(question: str, documents: list,
     Mismas reglas que standing_lookup, de la que hereda las filas: una
     carrera concreta o varios anos a la vez caen al camino de busqueda,
     sin ano se usa la temporada mas reciente de los datos y la ultima
-    temporada declara su cobertura. Sin forzar nunca: hacen falta
-    EXACTAMENTE dos referentes con fila en la clasificacion de esa
-    temporada (la temporada desempata, como con Kimi; si aun asi hay
-    mas de dos, o menos, no se calcula).
+    temporada declara su cobertura. Sin forzar nunca: cada mencion se
+    asocia a su referente por sus palabras (nombre completo o apellido
+    antes que un token suelto; la temporada solo desempata menciones
+    incompletas como "Kimi" a secas) y hacen falta EXACTAMENTE dos
+    menciones. Un referente explicito sin fila en la clasificacion de
+    esa temporada es ausencia de datos declarada, nunca una sustitucion
+    por otro nombre parecido.
     """
     q = normalize(question)
     q_tokens = set(tokenize(question))
@@ -670,10 +673,36 @@ def head_to_head(question: str, documents: list,
              if d.metadata.get("type") in ("constructor", "team")
              and d.metadata.get("name")}
 
-    def matches(names: set) -> list:
-        return sorted(n for n in names
-                      if any(tok in expanded for tok in tokenize(n)
-                             if len(tok) > 3))
+    def cubre(nombre: str) -> set:
+        # Palabras de la consulta (con apodos expandidos) que cubre este
+        # nombre; los tokens de 3 letras o menos no cuentan.
+        return {tok for tok in tokenize(nombre)
+                if len(tok) > 3 and tok in expanded}
+
+    def grupos(names: set) -> list:
+        # Asocia cada mencion a su referente ANTES de mirar filas: el
+        # nombre completo o el apellido mandan sobre un token suelto
+        # ("Kimi Antonelli" es Antonelli, no tambien Raikkonen) y un
+        # token ya tomado no vuelve a contar. A cobertura identica
+        # ("Kimi" a secas vale para dos) los empatados quedan en el
+        # mismo grupo y los desempata la temporada mas abajo.
+        restantes = set(names)
+        cubiertos: set = set()
+        out: list = []
+        while restantes:
+            mejor_set: set = set()
+            for n in sorted(restantes):
+                c = cubre(n) - cubiertos
+                if len(c) > len(mejor_set):
+                    mejor_set = c
+            if not mejor_set:
+                break
+            grupo = [n for n in sorted(restantes)
+                     if cubre(n) - cubiertos == mejor_set]
+            out.append(grupo)
+            cubiertos |= mejor_set
+            restantes -= set(grupo)
+        return out
 
     coverage = coverage if coverage is not None else corpus_coverage(documents)
 
@@ -690,16 +719,20 @@ def head_to_head(question: str, documents: list,
 
     # Sin ano, la temporada mas reciente de los datos.
     es_equipo = None
-    if len(matches(drivers)) >= 2:
+    gs_drivers = grupos(drivers)
+    gs_teams = grupos(teams)
+    if len(gs_drivers) == 2:
         doc_type, patron, campeonato = "standing", _STANDING_RE, "pilotos"
         es_equipo = False
-    elif len(matches(teams)) >= 2:
+        gs = gs_drivers
+    elif len(gs_teams) == 2:
         doc_type, patron, campeonato = ("constructor_standing",
                                         _CONSTRUCTOR_STANDING_RE,
                                         "constructores")
         es_equipo = True
+        gs = gs_teams
     else:
-        return None  # sin dos referentes no hay comparativa
+        return None  # sin exactamente dos menciones no hay comparativa
     seasons = sorted({str(d.metadata.get("season")) for d in documents
                       if d.metadata.get("type") == doc_type})
     if not seasons:
@@ -713,20 +746,31 @@ def head_to_head(question: str, documents: list,
                     f"{coverage['ultima_carrera']}, {coverage['fecha']})")
         return msg + "."
 
-    candidatos = matches(teams if es_equipo else drivers)
-    # La temporada desempata ("Kimi" en 2026 es Antonelli): solo cuentan
-    # los que tienen fila en la clasificacion de ese ano.
-    con_fila = [(n, fila(doc_type, patron, year, n)) for n in candidatos]
-    con_fila = [(n, m) for n, m in con_fila if m]
-    if len(con_fila) == 1:
-        return (f"Segun los datos indexados, de esa pareja solo "
-                f"{con_fila[0][0]} aparece en la clasificacion de "
-                f"{campeonato} de {year}: el otro no tiene fila "
-                f"indexada, asi que no hay comparativa que calcular.")
-    if len(con_fila) != 2:
-        return None  # ambiguo o sin datos: no se fuerza
+    # Cada mencion queda asociada a UN referente. Un grupo de un solo
+    # nombre es un referente explicito, tenga o no fila; un grupo
+    # empatado ("Kimi" a secas) lo desempata la temporada por la fila.
+    referentes = []
+    for grupo in gs:
+        if len(grupo) == 1:
+            referentes.append((grupo[0], fila(doc_type, patron, year,
+                                              grupo[0])))
+            continue
+        con = [n for n in grupo if fila(doc_type, patron, year, n)]
+        if len(con) != 1:
+            return None  # ni la temporada desempata: no se fuerza
+        referentes.append((con[0], fila(doc_type, patron, year, con[0])))
 
-    (na, ma), (nb, mb) = con_fila
+    (na, ma), (nb, mb) = referentes
+    if ma is None or mb is None:
+        if ma is None and mb is None:
+            return None  # ninguno tiene fila ese ano: no se fuerza
+        # Un referente explicito sin fila es ausencia de datos, nunca
+        # una sustitucion por otro nombre parecido.
+        presente, ausente = (na, nb) if ma is not None else (nb, na)
+        return (f"Segun los datos indexados, de esa pareja solo "
+                f"{presente} aparece en la clasificacion de "
+                f"{campeonato} de {year}: {ausente} no tiene fila "
+                f"indexada, asi que no hay comparativa que calcular.")
     if int(ma.group(4)) > int(mb.group(4)):  # mejor posicion primero
         (na, ma), (nb, mb) = (nb, mb), (na, ma)
     en_curso = ma.group(3).startswith("ocupa")
