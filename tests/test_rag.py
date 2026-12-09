@@ -1216,6 +1216,43 @@ def test_campeon_a_secas_es_el_de_pilotos():
     assert r and r[0][0].id == "champion-2026-constructors", r[0][0].id
 
 
+def test_cara_a_cara_referente_explicito_sin_fila():
+    # Cada mencion se asocia a su referente ANTES de mirar filas:
+    # "Kimi Antonelli" es Antonelli (nombre completo), no Raikkonen
+    # aunque comparta "Kimi". Si ese referente explicito no tiene fila
+    # en la temporada pedida, la respuesta declara la ausencia en vez
+    # de sustituirlo por el otro Kimi.
+    from rag import head_to_head
+
+    docs = [Document(id="s1", text="En el campeonato de pilotos 2021, Kimi Raikkonen termino en posicion 16 con 10 puntos y 0 victorias.",
+                     metadata={"type": "standing", "season": 2021}),
+            Document(id="s2", text="En el campeonato de pilotos 2021, Fernando Alonso termino en posicion 10 con 81 puntos y 0 victorias.",
+                     metadata={"type": "standing", "season": 2021}),
+            Document(id="s3", text="En el campeonato de pilotos 2026, Andrea Kimi Antonelli ocupa la posicion 1 con 442 puntos y 10 victorias tras la carrera 23 de 23 (Abu Dhabi Grand Prix, 2026-12-06), a fecha de 2026-12-07. La temporada aun esta en curso.",
+                     metadata={"type": "standing", "season": 2026}),
+            Document(id="d1", text="Kimi Raikkonen es un piloto.", metadata={"type": "driver", "name": "Kimi Raikkonen"}),
+            Document(id="d2", text="Andrea Kimi Antonelli es un piloto.", metadata={"type": "driver", "name": "Andrea Kimi Antonelli"}),
+            Document(id="d3", text="Fernando Alonso es un piloto.", metadata={"type": "driver", "name": "Fernando Alonso"})]
+    # Nombre completo explicito sin fila en 2021: ausencia, no Kimi
+    # Raikkonen por la puerta de atras.
+    r = head_to_head("quien quedo por delante, Kimi Antonelli o Alonso, en 2021", docs)
+    assert r and "Fernando Alonso" in r and "Antonelli" in r, r
+    assert "Raikkonen" not in r, r
+    assert "no tiene fila indexada" in r, r
+    # Solo apellido: mismo respeto al referente explicito.
+    r = head_to_head("quien quedo por delante, Antonelli o Alonso en 2021", docs)
+    assert r and "Antonelli" in r and "no tiene fila indexada" in r, r
+    assert "Raikkonen" not in r, r
+    # "Kimi" a secas si lo desempata la temporada: Raikkonen en 2021,
+    # Antonelli en 2026 (y Alonso, sin fila en 2026, sale nombrado como
+    # ausencia).
+    r = head_to_head("quien quedo por delante, Kimi o Alonso en 2021", docs)
+    assert r and "Kimi Raikkonen" in r and "Fernando Alonso" in r, r
+    r = head_to_head("quien va por delante, Kimi o Alonso, en 2026", docs)
+    assert r and "Andrea Kimi Antonelli" in r and "Alonso" in r, r
+    assert "no tiene fila indexada" in r, r
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
