@@ -68,6 +68,14 @@ pregunta ──> recuperacion (BM25 o embeddings) ──> fragmentos relevantes 
      tiene clasificacion en la temporada pedida, la respuesta lo
      declara como ausencia de datos, sin cambiarlo por otro nombre
      parecido ni forzar la comparacion.
+     Y la mejor (o peor) temporada de un piloto o equipo ("cual fue la
+     mejor temporada de Verstappen", "la peor temporada de Ferrari")
+     se calcula leyendo todas sus clasificaciones de la base: gana la
+     de mas puntos, desempatan las victorias, y la respuesta declara
+     el rango de temporadas indexadas, porque la base no cubre toda la
+     historia de la F1. Con una sola temporada indexada lo dice, y si
+     el ultimo ano va en curso, declara hasta que carrera llegan los
+     datos.
      La respuesta calculada es por temporada: una carrera concreta
      ("en que posicion quedo Norris en el GP de Las Vegas") o varios
      anos a la vez no se calculan y siguen el camino normal de
