@@ -1253,6 +1253,80 @@ def test_cara_a_cara_referente_explicito_sin_fila():
     assert "no tiene fila indexada" in r, r
 
 
+def test_mejor_temporada_calculada():
+    # "cual fue la mejor/peor temporada de X" se calcula leyendo todas
+    # las filas de clasificacion de ese referente y declara el rango de
+    # la base; sin forzar nunca.
+    from rag import best_season
+
+    docs = [Document(id="s1", text="En el campeonato de pilotos 2024, Max Verstappen termino en posicion 1 con 437 puntos y 9 victorias.",
+                     metadata={"type": "standing", "season": 2024}),
+            Document(id="s2", text="En el campeonato de pilotos 2025, Max Verstappen termino en posicion 2 con 421 puntos y 8 victorias.",
+                     metadata={"type": "standing", "season": 2025}),
+            Document(id="s3", text="En el campeonato de pilotos 2026, Max Verstappen ocupa la posicion 1 con 442.5 puntos y 10 victorias tras la carrera 23 de 23 (Abu Dhabi Grand Prix, 2026-12-06), a fecha de 2026-12-07. La temporada aun esta en curso.",
+                     metadata={"type": "standing", "season": 2026}),
+            Document(id="s4", text="En el campeonato de pilotos 2026, Andrea Kimi Antonelli ocupa la posicion 2 con 300 puntos y 2 victorias tras la carrera 23 de 23 (Abu Dhabi Grand Prix, 2026-12-06), a fecha de 2026-12-07. La temporada aun esta en curso.",
+                     metadata={"type": "standing", "season": 2026}),
+            Document(id="s5", text="En el campeonato de pilotos 2024, Kimi Raikkonen termino en posicion 18 con 4 puntos y 0 victorias.",
+                     metadata={"type": "standing", "season": 2024}),
+            Document(id="cs1", text="En el campeonato de constructores 2025, McLaren termino en posicion 1 con 833 puntos y 14 victorias.",
+                     metadata={"type": "constructor_standing", "season": 2025, "name": "McLaren"}),
+            Document(id="cs2", text="En el campeonato de constructores 2026, McLaren ocupa la posicion 2 con 600 puntos y 6 victorias tras la carrera 23 de 23 (Abu Dhabi Grand Prix, 2026-12-06), a fecha de 2026-12-07. La temporada aun esta en curso.",
+                     metadata={"type": "constructor_standing", "season": 2026, "name": "McLaren"}),
+            Document(id="d1", text="Max Verstappen es un piloto.", metadata={"type": "driver", "name": "Max Verstappen"}),
+            Document(id="d2", text="Andrea Kimi Antonelli es un piloto.", metadata={"type": "driver", "name": "Andrea Kimi Antonelli"}),
+            Document(id="d3", text="Kimi Raikkonen es un piloto.", metadata={"type": "driver", "name": "Kimi Raikkonen"}),
+            Document(id="c1", text="McLaren es un equipo.", metadata={"type": "constructor", "name": "McLaren"})]
+    # Mejor: gana la de mas puntos (los decimales cuentan: 442.5 > 437).
+    cov = {"ultima_carrera": "Abu Dhabi Grand Prix", "fecha": "2026-12-06"}
+    r = best_season("cual fue la mejor temporada de Verstappen", docs,
+                    coverage=cov)
+    assert r and "la mejor temporada de Max Verstappen fue la de 2026" in r, r
+    assert "442.5 puntos" in r and "2024 a 2026" in r, r
+    assert "Datos indexados hasta el Abu Dhabi Grand Prix" in r, r  # ultima en curso
+    # Peor: la de menos puntos.
+    r = best_season("cual fue la peor temporada de Verstappen", docs)
+    assert r and "la peor temporada de Max Verstappen fue la de 2025" in r, r
+    # Equipos: campeonato de constructores.
+    r = best_season("cual fue la mejor temporada de McLaren", docs)
+    assert r and "la mejor temporada de McLaren fue la de 2025" in r, r
+    assert "campeonato de constructores" in r, r
+    # "Kimi" a secas vale para dos: no se fuerza.
+    assert best_season("cual fue la mejor temporada de Kimi", docs) is None
+    # Apellido unico si resuelve.
+    r = best_season("cual fue la mejor temporada de Antonelli", docs)
+    assert r and "Andrea Kimi Antonelli" in r and "2026" in r, r
+    # Una sola temporada en la base: se dice que es la unica.
+    r = best_season("cual fue la mejor temporada de Kimi Raikkonen", docs)
+    assert r and "solo tiene una temporada" in r and "2024" in r, r
+    # Guardas: ano o carrera concreta caen al camino de busqueda.
+    assert best_season("cual fue la mejor temporada de Verstappen en 2025", docs) is None
+
+
+def test_mejor_temporada_en_datos_reales():
+    # Esperados calculados del corpus, nunca fijados a mano.
+    real = DATA.parent / "f1_data.jsonl"
+    if not real.exists():
+        return
+    import re as _re
+
+    from rag import best_season, load_documents
+    docs = load_documents(real)
+    filas = {}
+    for d in docs:
+        if d.metadata.get("type") != "standing":
+            continue
+        m = _re.search(r"campeonato de pilotos (\d{4}), (.+?) (?:ocupa la posicion|termino en posicion) (\d+) con ([\d.]+) puntos(?: y (\d+) victorias)?", d.text)
+        if m:
+            filas.setdefault(m.group(2), []).append((m.group(1), float(m.group(4)), int(m.group(5) or 0)))
+    # El piloto con mas temporadas en la base: su mejor es la de mas puntos.
+    nombre = max(filas, key=lambda n: len(filas[n]))
+    mejor = max(filas[nombre], key=lambda f: (f[1], f[2]))
+    r = best_season(f"cual fue la mejor temporada de {nombre}", docs)
+    assert r and f"fue la de {mejor[0]}" in r, (r, mejor)
+    assert f"{mejor[1]:g} puntos" in r, r
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
