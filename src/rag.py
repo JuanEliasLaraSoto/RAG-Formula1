@@ -793,6 +793,132 @@ def head_to_head(question: str, documents: list,
     return msg
 
 
+def best_season(question: str, documents: list,
+                coverage: dict | None = None) -> str | None:
+    """La mejor (o peor) temporada calculada de un piloto o equipo,
+    dentro de la base: "cual fue la mejor temporada de Verstappen".
+
+    Mismas guardas que el resto de respuestas calculadas: una carrera
+    concreta o un ano en la consulta caen al camino de busqueda y sin
+    forzar nunca. El nombre se resuelve por cobertura de tokens (el
+    nombre completo o el apellido mandan; un empate como "Kimi" a
+    secas no se fuerza) y sin filas de clasificacion es ausencia de
+    datos declarada. Como la base no cubre toda la historia de la F1,
+    la respuesta declara el rango de temporadas indexadas.
+    """
+    q_tokens = set(tokenize(question))
+    mejor = "mejor" in q_tokens
+    peor = "peor" in q_tokens
+    if mejor == peor:
+        return None  # hace falta exactamente una direccion
+    if "temporada" not in q_tokens and "ano" not in q_tokens:
+        return None
+    if _mentions_race(question, documents):
+        return None  # una carrera concreta va por el camino de busqueda
+    if extract_years(question):
+        return None  # con un ano la pregunta es de esa temporada, no de la mejor
+
+    expanded = set(q_tokens)
+    for t in q_tokens:
+        expanded.update(ALIASES.get(t, ()))
+
+    def cubre(nombre: str) -> int:
+        return len({tok for tok in tokenize(nombre)
+                    if len(tok) > 3 and tok in expanded})
+
+    def unico(names: set) -> str | None:
+        # El referente es quien mas palabras de la consulta cubre; a
+        # cobertura igual ("Kimi" vale para dos) no se fuerza.
+        mejor_cov = 0
+        elegidos: list = []
+        for n in sorted(names):
+            c = cubre(n)
+            if c > mejor_cov:
+                mejor_cov, elegidos = c, [n]
+            elif c == mejor_cov and c:
+                elegidos.append(n)
+        return elegidos[0] if len(elegidos) == 1 else None
+
+    drivers = {d.metadata["name"] for d in documents
+               if d.metadata.get("type") == "driver" and d.metadata.get("name")}
+    teams = {d.metadata["name"] for d in documents
+             if d.metadata.get("type") in ("constructor", "team")
+             and d.metadata.get("name")}
+
+    nombre = unico(drivers)
+    doc_type, patron, campeonato = "standing", _STANDING_RE, "pilotos"
+    if nombre is None:
+        nombre = unico(teams)
+        doc_type, patron, campeonato = ("constructor_standing",
+                                        _CONSTRUCTOR_STANDING_RE,
+                                        "constructores")
+    if nombre is None:
+        return None  # sin un referente claro no hay calculo
+
+    filas = []
+    seasons = set()
+    for d in documents:
+        if d.metadata.get("type") != doc_type:
+            continue
+        m = patron.search(d.text)
+        if not m:
+            continue
+        seasons.add(m.group(1))
+        if m.group(2) == nombre:
+            filas.append(m)
+    if not filas:
+        if not seasons:
+            return None
+        rango = f"{min(seasons)} a {max(seasons)}"
+        return (f"Segun los datos indexados, {nombre} no tiene "
+                f"clasificacion en ninguna temporada de la base (que "
+                f"cubre de {rango}), asi que no hay mejor temporada "
+                f"que calcular.")
+
+    def puntos(m) -> float:
+        return float(m.group(5))
+
+    def victorias(m) -> int:
+        return int(m.group(6) or 0)
+
+    rango = f"{min(seasons)} a {max(seasons)}"
+    if len(filas) == 1:
+        m = filas[0]
+        return (f"Segun los datos indexados, {nombre} solo tiene una "
+                f"temporada en la base ({rango}): la de {m.group(1)}, "
+                f"en la que {_frase_posicion(m)} con {m.group(5)} puntos"
+                f"{_frase_victorias(m)} en el campeonato de "
+                f"{campeonato}.")
+    if mejor:
+        best = max(filas, key=lambda m: (puntos(m), victorias(m)))
+    else:
+        best = min(filas, key=lambda m: (puntos(m), victorias(m)))
+    cual = "mejor" if mejor else "peor"
+    msg = (f"En las temporadas indexadas ({rango}), la {cual} temporada "
+           f"de {nombre} fue la de {best.group(1)}: {_frase_posicion(best)} "
+           f"con {best.group(5)} puntos{_frase_victorias(best)} en el "
+           f"campeonato de {campeonato}.")
+    # Si la ultima temporada de la base va en curso, la comparacion
+    # puede cambiar: se declara hasta donde llegan los datos.
+    ultima = max(seasons)
+    en_curso = any(m.group(1) == ultima and m.group(3).startswith("ocupa")
+                   for m in filas)
+    if en_curso and coverage:
+        msg += (f"\n\n(Datos indexados hasta el "
+                f"{coverage['ultima_carrera']}, {coverage['fecha']}.)")
+    return msg
+
+
+def _frase_posicion(m) -> str:
+    if m.group(3).startswith("ocupa"):
+        return f"ocupa la posicion {m.group(4)}"
+    return f"termino en la posicion {m.group(4)}"
+
+
+def _frase_victorias(m) -> str:
+    return f" y {m.group(6)} victorias" if m.group(6) else ""
+
+
 def diversify_enabled(explicit: bool | None) -> bool:
     """Diversificacion MMR activa por defecto; RAG_DIVERSIFY=off la quita."""
     if explicit is not None:
@@ -1186,7 +1312,9 @@ class F1Rag:
         standing = standing_lookup(question, self.documents, coverage=self.coverage)
         calendario = calendar_lookup(question, self.documents, coverage=self.coverage)
         cara_a_cara = head_to_head(question, self.documents, coverage=self.coverage)
-        calculado = (counting or standing or calendario or cara_a_cara)  # una consulta no dispara dos
+        mejor_temporada = best_season(question, self.documents, coverage=self.coverage)
+        calculado = (counting or standing or calendario or cara_a_cara
+                     or mejor_temporada)  # una consulta no dispara dos
         prompt = build_prompt(question, results)
         if os.environ.get("OPENAI_API_KEY"):
             if calculado:
