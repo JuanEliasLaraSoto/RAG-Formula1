@@ -798,7 +798,10 @@ def best_season(question: str, documents: list,
     """La mejor (o peor) temporada calculada de un piloto o equipo,
     dentro de la base: "cual fue la mejor temporada de Verstappen".
 
-    Mismas guardas que el resto de respuestas calculadas: una carrera
+    El criterio por defecto son los puntos; si la pregunta pide
+    victorias o posicion, se ordena por eso y se dice. Una metrica
+    explicita no admitida (podios, poles...) no se sustituye por
+    puntos: se declara lo que si se puede ordenar. Mismas guardas que el resto de respuestas calculadas: una carrera
     concreta o un ano en la consulta caen al camino de busqueda y sin
     forzar nunca. El nombre se resuelve por cobertura de tokens (el
     nombre completo o el apellido mandan; un empate como "Kimi" a
@@ -806,9 +809,15 @@ def best_season(question: str, documents: list,
     datos declarada. Como la base no cubre toda la historia de la F1,
     la respuesta declara el rango de temporadas indexadas.
     """
+    q = normalize(question)
     q_tokens = set(tokenize(question))
     mejor = "mejor" in q_tokens
     peor = "peor" in q_tokens
+    if not mejor and not peor and re.search(r"\b(mas|menos)\b", q):
+        # "temporada con mas victorias" es la mejor en victorias
+        # ("mas" y "menos" son stopwords y no llegan a los tokens).
+        mejor = bool(re.search(r"\bmas\b", q))
+        peor = not mejor
     if mejor == peor:
         return None  # hace falta exactamente una direccion
     if "temporada" not in q_tokens and "ano" not in q_tokens:
@@ -817,6 +826,26 @@ def best_season(question: str, documents: list,
         return None  # una carrera concreta va por el camino de busqueda
     if extract_years(question):
         return None  # con un ano la pregunta es de esa temporada, no de la mejor
+
+    # Metrica pedida: puntos por defecto; victorias o posicion si la
+    # pregunta las pide explicitamente. Una metrica explicita no
+    # admitida (podios, poles, vueltas...) no se sustituye por puntos:
+    # se declara lo que si se puede ordenar.
+    metrica_explicita = True
+    if q_tokens & {"victoria", "victorias", "ganadas", "triunfos"}:
+        metrica = "victorias"
+    elif "posicion" in q_tokens:
+        metrica = "posicion"
+    elif "puntos" in q_tokens:
+        metrica = "puntos"
+    elif q_tokens & {"podio", "podios", "pole", "poles", "vuelta",
+                     "vueltas", "abandono", "abandonos"}:
+        return ("La mejor o peor temporada solo la calculo por puntos, "
+                "victorias o posicion final; no tengo esa otra metrica "
+                "en los datos para ordenar.")
+    else:
+        metrica = "puntos"
+        metrica_explicita = False
 
     expanded = set(q_tokens)
     for t in q_tokens:
@@ -889,15 +918,23 @@ def best_season(question: str, documents: list,
                 f"en la que {_frase_posicion(m)} con {m.group(5)} puntos"
                 f"{_frase_victorias(m)} en el campeonato de "
                 f"{campeonato}.")
+    def clave(m) -> tuple:
+        if metrica == "victorias":
+            return (victorias(m), puntos(m))
+        if metrica == "posicion":
+            return (-int(m.group(4)), puntos(m))
+        return (puntos(m), victorias(m))
+
     if mejor:
-        best = max(filas, key=lambda m: (puntos(m), victorias(m)))
+        best = max(filas, key=clave)
     else:
-        best = min(filas, key=lambda m: (puntos(m), victorias(m)))
+        best = min(filas, key=clave)
     cual = "mejor" if mejor else "peor"
+    en_metrica = f" en {metrica}" if metrica_explicita else ""
     msg = (f"En las temporadas indexadas ({rango}), la {cual} temporada "
-           f"de {nombre} fue la de {best.group(1)}: {_frase_posicion(best)} "
-           f"con {best.group(5)} puntos{_frase_victorias(best)} en el "
-           f"campeonato de {campeonato}.")
+           f"de {nombre}{en_metrica} fue la de {best.group(1)}: "
+           f"{_frase_posicion(best)} con {best.group(5)} puntos"
+           f"{_frase_victorias(best)} en el campeonato de {campeonato}.")
     # Si la ultima temporada de la base va en curso, la comparacion
     # puede cambiar: se declara hasta donde llegan los datos.
     ultima = max(seasons)
