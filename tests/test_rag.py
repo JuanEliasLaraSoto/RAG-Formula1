@@ -1327,6 +1327,42 @@ def test_mejor_temporada_en_datos_reales():
     assert f"{mejor[1]:g} puntos" in r, r
 
 
+def test_mejor_temporada_metrica_explicita():
+    # El criterio por defecto son los puntos; si la pregunta pide
+    # victorias o posicion, manda esa metrica (Ocon 2021/2022: 74 pts y
+    # 1 victoria frente a 92 pts y 0 victorias — el orden por puntos y
+    # el orden por victorias difieren). Una metrica explicita no
+    # admitida no se sustituye por puntos: se declara.
+    from rag import best_season
+
+    docs = [Document(id="s1", text="En el campeonato de pilotos 2021, Esteban Ocon termino en posicion 11 con 74 puntos y 1 victorias.",
+                     metadata={"type": "standing", "season": 2021}),
+            Document(id="s2", text="En el campeonato de pilotos 2022, Esteban Ocon termino en posicion 8 con 92 puntos y 0 victorias.",
+                     metadata={"type": "standing", "season": 2022}),
+            Document(id="d1", text="Esteban Ocon es un piloto.", metadata={"type": "driver", "name": "Esteban Ocon"})]
+    # Por defecto, puntos: 2022.
+    r = best_season("cual fue la mejor temporada de Ocon", docs)
+    assert r and "fue la de 2022" in r and "92 puntos" in r, r
+    # Explicita, victorias: 2021, aunque tenga menos puntos.
+    r = best_season("mejor temporada en victorias de Ocon", docs)
+    assert r and "en victorias fue la de 2021" in r and "74 puntos" in r, r
+    # "mas/menos" son stopwords y no llegan a los tokens: mismo resultado.
+    r = best_season("temporada con mas victorias de Ocon", docs)
+    assert r and "en victorias fue la de 2021" in r, r
+    r = best_season("temporada con menos victorias de Ocon", docs)
+    assert r and "la peor temporada" in r and "2022" in r, r
+    # Posicion explicita: 2022 (posicion 8 < 11).
+    r = best_season("mejor temporada en posicion de Ocon", docs)
+    assert r and "en posicion fue la de 2022" in r, r
+    # Puntos explicitos: mismo criterio que el defecto, y se nombra o no segun formulacion.
+    r = best_season("temporada con mas puntos de Ocon", docs)
+    assert r and "fue la de 2022" in r, r
+    # Metrica explicita no admitida: se declara, no se sustituye por puntos.
+    r = best_season("temporada con mas podios de Ocon", docs)
+    assert r and "solo la calculo por puntos, victorias o posicion" in r, r
+    assert "2022" not in r and "2021" not in r, r
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
