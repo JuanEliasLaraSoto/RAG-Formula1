@@ -956,6 +956,116 @@ def _frase_victorias(m) -> str:
     return f" y {m.group(6)} victorias" if m.group(6) else ""
 
 
+def win_streak(question: str, documents: list,
+               coverage: dict | None = None) -> str | None:
+    """Racha de victorias consecutivas calculada: "cual es la mayor racha
+    de Verstappen", "que racha lleva Antonelli".
+
+    Recorre las carreras del corpus en orden y cuenta las ganadas
+    seguidas por ese piloto (o equipo). Con "lleva"/"actual" responde
+    la racha viva al final de los datos (y si es cero, lo dice); si
+    no, la mayor racha dentro del alcance. Con un ano, solo esa
+    temporada. Sin forzar: el nombre se resuelve como en count_wins y
+    una temporada sin carreras es ausencia declarada, nunca un cero.
+    La base no cubre toda la historia de la F1, asi que la respuesta
+    declara el rango de temporadas indexadas.
+    """
+    q = normalize(question)
+    q_tokens = set(tokenize(question))
+    racha = "racha" in q_tokens or (
+        ("victoria" in q_tokens or "carrera" in q_tokens)
+        and (q_tokens & {"seguida", "seguidas", "consecutiva",
+                         "consecutivas", "seguido", "seguidos",
+                         "consecutivo", "consecutivos"}))
+    if not racha:
+        return None
+    actual = bool(re.search(r"\b(lleva|llevan|actual|vigente)\b", q))
+    entity, is_team = _resolve_entity(question, documents)
+    if entity is None:
+        return None  # sin un referente claro no se calcula
+
+    years = extract_years(question)
+    if len(years) > 1:
+        return None  # varios anos: no se elige uno en silencio
+    races = []
+    for d in documents:
+        if d.metadata.get("type") != "race":
+            continue
+        m = _RACE_WIN_RE.search(d.text)
+        f = _RACE_DATE_RE.search(d.text)
+        nm = re.search(r"^[Ee]l (.+?) de la temporada", d.text)
+        if m and f:
+            races.append((str(d.metadata.get("season")), f.group(0),
+                          nm.group(1) if nm else d.id,
+                          m.group(2) if is_team else m.group(1)))
+    races.sort(key=lambda r: (r[0], r[1]))
+    seasons_all = sorted({r[0] for r in races})
+    if years:
+        races = [r for r in races if r[0] in years]
+        if not races:
+            return (f"No tengo carreras indexadas de "
+                    f"{next(iter(years))}: la base llega de "
+                    f"{seasons_all[0]} a {seasons_all[-1]}, asi que no "
+                    f"hay racha que calcular.")
+    if not races:
+        return None
+    rango = (f"{seasons_all[0]} a {seasons_all[-1]}" if not years
+             else next(iter(years)))
+
+    mejor: list = []
+    cur: list = []
+    for r in races:
+        if r[3] == entity:
+            cur.append(r)
+            if len(cur) > len(mejor):
+                mejor = list(cur)
+        else:
+            cur = []
+    viva = cur  # al terminar, cur es la racha al final de los datos
+
+    def spanio(tramo: list) -> str:
+        primera, ultima = tramo[0], tramo[-1]
+        if primera[0] == ultima[0]:
+            return f"del {primera[2]} al {ultima[2]} de {primera[0]}"
+        return (f"del {primera[2]} de {primera[0]} al {ultima[2]} de "
+                f"{ultima[0]}")
+
+    if actual:
+        if not viva:
+            ultima = races[-1]
+            msg = (f"Al final de los datos indexados, {entity} no lleva "
+                   f"ninguna victoria seguida: la ultima carrera "
+                   f"indexada ({ultima[2]}, {ultima[1]}) la gano "
+                   f"{ultima[3]}.")
+        elif len(viva) == 1:
+            msg = (f"Al final de los datos indexados, {entity} lleva 1 "
+                   f"victoria seguida: la del {viva[0][2]} de "
+                   f"{viva[0][0]}.")
+        else:
+            msg = (f"Al final de los datos indexados, {entity} lleva "
+                   f"{len(viva)} victorias seguidas: {spanio(viva)}.")
+        if coverage:
+            msg += (f"\n\n(Datos indexados hasta el "
+                    f"{coverage['ultima_carrera']}, {coverage['fecha']}.)")
+        return msg
+
+    if not mejor:
+        return (f"Segun los datos indexados ({rango}), {entity} no gano "
+                f"ninguna carrera, asi que no tiene racha.")
+    if len(mejor) == 1:
+        return (f"Segun los datos indexados ({rango}), {entity} nunca "
+                f"gano dos carreras seguidas: su mejor racha es de 1 "
+                f"victoria ({mejor[0][2]} de {mejor[0][0]}).")
+    msg = (f"Segun los datos indexados ({rango}), la mayor racha de "
+           f"{entity} es de {len(mejor)} victorias seguidas: "
+           f"{spanio(mejor)}.")
+    if years and years == {seasons_all[-1]} and coverage:
+        # La racha de la ultima temporada puede cambiar si va en curso.
+        msg += (f"\n\n(Datos indexados hasta el "
+                f"{coverage['ultima_carrera']}, {coverage['fecha']}.)")
+    return msg
+
+
 def diversify_enabled(explicit: bool | None) -> bool:
     """Diversificacion MMR activa por defecto; RAG_DIVERSIFY=off la quita."""
     if explicit is not None:
@@ -1350,8 +1460,9 @@ class F1Rag:
         calendario = calendar_lookup(question, self.documents, coverage=self.coverage)
         cara_a_cara = head_to_head(question, self.documents, coverage=self.coverage)
         mejor_temporada = best_season(question, self.documents, coverage=self.coverage)
-        calculado = (counting or standing or calendario or cara_a_cara
-                     or mejor_temporada)  # una consulta no dispara dos
+        racha = win_streak(question, self.documents, coverage=self.coverage)
+        calculado = (racha or counting or standing or calendario
+                     or cara_a_cara or mejor_temporada)  # una consulta no dispara dos
         prompt = build_prompt(question, results)
         if os.environ.get("OPENAI_API_KEY"):
             if calculado:
