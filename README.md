@@ -81,6 +81,13 @@ pregunta ──> recuperacion (BM25 o embeddings) ──> fragmentos relevantes 
      porque la base no cubre toda la historia de la F1. Con una sola
      temporada indexada lo dice, y si el ultimo ano va en curso,
      declara hasta que carrera llegan los datos.
+     Las rachas tambien se calculan: "cual es la mayor racha de
+     victorias de Verstappen" recorre las carreras en orden y cuenta
+     las ganadas seguidas por ese piloto o equipo (con un ano, solo esa
+     temporada), y "que racha lleva X" responde la racha viva al final
+     de los datos, aunque sea cero, diciendo quien gano la ultima
+     carrera indexada. Una temporada sin carreras es ausencia
+     declarada y la respuesta nombra el rango de la base.
      La respuesta calculada es por temporada: una carrera concreta
      ("en que posicion quedo Norris en el GP de Las Vegas") o varios
      anos a la vez no se calculan y siguen el camino normal de
