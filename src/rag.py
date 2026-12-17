@@ -956,6 +956,12 @@ def _frase_victorias(m) -> str:
     return f" y {m.group(6)} victorias" if m.group(6) else ""
 
 
+# Ultima ronda de cada calendario cerrado del corpus, verificada en
+# https://api.jolpi.ca/ergast/f1/{season}/races.json?limit=100.
+# El maximo de un corpus parcial NO prueba que sea la ultima ronda.
+_FINAL_RACE_ROUNDS = {2021: 22, 2022: 22, 2023: 22, 2024: 24, 2025: 24, 2026: 23}
+
+
 def win_streak(question: str, documents: list,
                coverage: dict | None = None) -> str | None:
     """Racha de victorias consecutivas calculada: "cual es la mayor racha
@@ -991,37 +997,75 @@ def win_streak(question: str, documents: list,
     for d in documents:
         if d.metadata.get("type") != "race":
             continue
-        m = _RACE_WIN_RE.search(d.text)
-        f = _RACE_DATE_RE.search(d.text)
-        nm = re.search(r"^[Ee]l (.+?) de la temporada", d.text)
-        if m and f:
-            races.append((str(d.metadata.get("season")), f.group(0),
-                          nm.group(1) if nm else d.id,
-                          m.group(2) if is_team else m.group(1)))
-    races.sort(key=lambda r: (r[0], r[1]))
-    seasons_all = sorted({r[0] for r in races})
+        season = str(d.metadata.get("season", ""))
+        if not re.fullmatch(r"[0-9]{4}", season):
+            continue
+        round_no = d.metadata.get("round")
+        if type(round_no) is not int or round_no < 1:
+            match = re.fullmatch(rf"race-{season}-r([1-9][0-9]*)", d.id)
+            round_no = int(match.group(1)) if match else None
+        winner = _RACE_WIN_RE.search(d.text)
+        date = _RACE_DATE_RE.search(d.text)
+        name = re.search(r"^[Ee]l (.+?) de la temporada", d.text)
+        races.append((season, date.group(0) if date else None,
+                      name.group(1) if name else d.id,
+                      winner.group(2 if is_team else 1) if winner else None,
+                      round_no))
+    seasons_all = sorted({r[0] for r in races if r[1] and r[3]})
     if years:
         races = [r for r in races if r[0] in years]
-        if not races:
-            return (f"No tengo carreras indexadas de "
-                    f"{next(iter(years))}: la base llega de "
-                    f"{seasons_all[0]} a {seasons_all[-1]}, asi que no "
-                    f"hay racha que calcular.")
-    if not races:
-        return None
+    if not any(r[1] and r[3] for r in races):
+        ano = f" de {next(iter(years))}" if years else ""
+        rango = (f" La base tiene resultados de {seasons_all[0]} a "
+                 f"{seasons_all[-1]}." if seasons_all else "")
+        return f"No tengo resultados de carreras utilizables{ano} para calcular la racha.{rango}"
+    races.sort(key=lambda r: (r[0], r[4] is None, r[4] or 0, r[1] or ""))
+    # Sin numero de ronda no se puede situar una ficha dentro de la
+    # secuencia. Las demas rondas siguen siendo comprobables entre si.
+    sin_ronda = {r[0] for r in races if r[4] is None}
+    por_ronda = {}
+    for r in races:
+        if r[4] is None:
+            continue
+        key = (r[0], r[4])
+        previa = por_ronda.setdefault(key, r)
+        if (previa[1], previa[3]) != (r[1], r[3]):
+            por_ronda[key] = (r[0], None, r[2], None, r[4])
+    races = list(por_ronda.values())
+    if not any(r[1] and r[3] for r in races):
+        return "No hay rondas con resultado y orden verificables para calcular la racha."
     rango = (f"{seasons_all[0]} a {seasons_all[-1]}" if not years
              else next(iter(years)))
 
+    def contiguas(a, b) -> bool:
+        if a[0] == b[0]:
+            return b[4] == a[4] + 1
+        return (int(b[0]) == int(a[0]) + 1 and b[4] == 1
+                and a[4] == _FINAL_RACE_ROUNDS.get(int(a[0])))
+
     mejor: list = []
-    cur: list = []
+    viva: list = []
+    previa = None
+    huecos = bool(sin_ronda) or races[0][4] != 1
+    viva_parcial = huecos
     for r in races:
-        if r[3] == entity:
-            cur.append(r)
-            if len(cur) > len(mejor):
-                mejor = list(cur)
+        if previa and not contiguas(previa, r):
+            viva = []
+            huecos = viva_parcial = True
+        if not (r[1] and r[3]):
+            viva = []
+            huecos = viva_parcial = True
+        elif r[3] == entity:
+            viva.append(r)
+            if len(viva) > len(mejor):
+                mejor = list(viva)
         else:
-            cur = []
-    viva = cur  # al terminar, cur es la racha al final de los datos
+            viva = []
+            viva_parcial = False  # esta derrota si esta documentada
+        previa = r
+
+    nota_huecos = (" Hay huecos en los datos: no se han unido victorias "
+                  "a traves de rondas sin confirmar." if huecos else "")
 
     def spanio(tramo: list) -> str:
         primera, ultima = tramo[0], tramo[-1]
@@ -1031,34 +1075,38 @@ def win_streak(question: str, documents: list,
                 f"{ultima[0]}")
 
     if actual:
-        if not viva:
-            ultima = races[-1]
+        ultima = races[-1]
+        if ultima[0] in sin_ronda or not (ultima[1] and ultima[3]):
+            msg = (f"No puedo confirmar la racha de {entity} al cierre de "
+                   "los datos: faltan el orden o el resultado de carreras.")
+        elif not viva:
             msg = (f"Al final de los datos indexados, {entity} no lleva "
                    f"ninguna victoria seguida: la ultima carrera "
                    f"indexada ({ultima[2]}, {ultima[1]}) la gano "
                    f"{ultima[3]}.")
-        elif len(viva) == 1:
-            msg = (f"Al final de los datos indexados, {entity} lleva 1 "
-                   f"victoria seguida: la del {viva[0][2]} de "
-                   f"{viva[0][0]}.")
         else:
-            msg = (f"Al final de los datos indexados, {entity} lleva "
-                   f"{len(viva)} victorias seguidas: {spanio(viva)}.")
-        if coverage:
+            minimo = "al menos " if viva_parcial else ""
+            if len(viva) == 1:
+                msg = (f"Al final de los datos indexados, {entity} lleva {minimo}1 "
+                       f"victoria seguida: la del {viva[0][2]} de {viva[0][0]}.")
+            else:
+                msg = (f"Al final de los datos indexados, {entity} lleva "
+                       f"{minimo}{len(viva)} victorias seguidas: {spanio(viva)}.")
+        msg += nota_huecos
+        if coverage and (not years or years == {seasons_all[-1]}):
             msg += (f"\n\n(Datos indexados hasta el "
                     f"{coverage['ultima_carrera']}, {coverage['fecha']}.)")
         return msg
 
     if not mejor:
-        return (f"Segun los datos indexados ({rango}), {entity} no gano "
-                f"ninguna carrera, asi que no tiene racha.")
+        return (f"Segun los datos indexados ({rango}), no hay victorias "
+                f"confirmadas de {entity}." + nota_huecos)
     if len(mejor) == 1:
-        return (f"Segun los datos indexados ({rango}), {entity} nunca "
-                f"gano dos carreras seguidas: su mejor racha es de 1 "
-                f"victoria ({mejor[0][2]} de {mejor[0][0]}).")
-    msg = (f"Segun los datos indexados ({rango}), la mayor racha de "
-           f"{entity} es de {len(mejor)} victorias seguidas: "
-           f"{spanio(mejor)}.")
+        detalle = f"1 victoria ({mejor[0][2]} de {mejor[0][0]})"
+    else:
+        detalle = f"{len(mejor)} victorias seguidas: {spanio(mejor)}"
+    msg = (f"Segun los datos indexados ({rango}), la mayor racha "
+           f"confirmada de {entity} es de {detalle}." + nota_huecos)
     if years and years == {seasons_all[-1]} and coverage:
         # La racha de la ultima temporada puede cambiar si va en curso.
         msg += (f"\n\n(Datos indexados hasta el "
