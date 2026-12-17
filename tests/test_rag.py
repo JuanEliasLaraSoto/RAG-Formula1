@@ -1369,18 +1369,18 @@ def test_racha_de_victorias():
     # base; sin forzar nunca.
     from rag import win_streak
 
-    def race(sid, nombre, season, fecha, ganador, equipo):
+    def race(sid, nombre, season, fecha, ganador, equipo, ronda):
         return Document(id=sid,
                         text=f"El {nombre} de la temporada {season} se disputo el {fecha}. Gano {ganador} con {equipo} en un tiempo de 1:25:00.000.",
-                        metadata={"type": "race", "season": season})
+                        metadata={"type": "race", "season": season, "round": ronda})
 
-    docs = [race("r1", "Bahrain Grand Prix", 2025, "2025-03-02", "Max Verstappen", "Red Bull"),
-            race("r2", "Saudi Arabian Grand Prix", 2025, "2025-03-09", "Max Verstappen", "Red Bull"),
-            race("r3", "Australian Grand Prix", 2025, "2025-03-16", "Lando Norris", "McLaren"),
-            race("r4", "Japanese Grand Prix", 2025, "2025-04-06", "Max Verstappen", "Red Bull"),
-            race("r5", "Miami Grand Prix", 2026, "2026-05-03", "Lando Norris", "McLaren"),
-            race("r6", "Monaco Grand Prix", 2026, "2026-05-24", "Lando Norris", "McLaren"),
-            race("r7", "Spanish Grand Prix", 2026, "2026-06-01", "Lando Norris", "McLaren"),
+    docs = [race("r1", "Bahrain Grand Prix", 2025, "2025-03-02", "Max Verstappen", "Red Bull", 1),
+            race("r2", "Saudi Arabian Grand Prix", 2025, "2025-03-09", "Max Verstappen", "Red Bull", 2),
+            race("r3", "Australian Grand Prix", 2025, "2025-03-16", "Lando Norris", "McLaren", 3),
+            race("r4", "Japanese Grand Prix", 2025, "2025-04-06", "Max Verstappen", "Red Bull", 4),
+            race("r5", "Miami Grand Prix", 2026, "2026-05-03", "Lando Norris", "McLaren", 1),
+            race("r6", "Monaco Grand Prix", 2026, "2026-05-24", "Lando Norris", "McLaren", 2),
+            race("r7", "Spanish Grand Prix", 2026, "2026-06-01", "Lando Norris", "McLaren", 3),
             Document(id="d1", text="Max Verstappen es un piloto.", metadata={"type": "driver", "name": "Max Verstappen"}),
             Document(id="d2", text="Lando Norris es un piloto.", metadata={"type": "driver", "name": "Lando Norris"}),
             Document(id="d3", text="Kimi Raikkonen es un piloto.", metadata={"type": "driver", "name": "Kimi Raikkonen"}),
@@ -1393,7 +1393,7 @@ def test_racha_de_victorias():
     assert "2025 a 2026" in r, r
     # Racha viva: Norris cierra la base con 3 seguidas.
     r = win_streak("que racha lleva Norris", docs, coverage=cov)
-    assert r and "lleva 3 victorias seguidas" in r and "2026" in r, r
+    assert r and "lleva al menos 3 victorias seguidas" in r and "2026" in r, r
     assert "Datos indexados hasta el Spanish Grand Prix" in r, r
     # Racha viva en cero: se dice, con quien gano la ultima.
     r = win_streak("que racha lleva Verstappen", docs, coverage=cov)
@@ -1413,6 +1413,40 @@ def test_racha_de_victorias():
     # "Kimi" a secas no se fuerza; sin nombre no hay calculo.
     assert win_streak("mayor racha de Kimi", docs) is None
     assert win_streak("cual es la mayor racha de victorias", docs) is None
+
+
+def test_racha_no_salta_huecos():
+    from rag import win_streak
+
+    piloto = Document("p", "Lando Norris", {"type": "driver", "name": "Lando Norris"})
+
+    def carrera(ano, ronda, dia, ganador="Lando Norris"):
+        resultado = f"Gano {ganador} con McLaren en un tiempo de 1:25:00.000." if ganador else ""
+        return Document(f"race-{ano}-r{ronda}",
+                        f"El GP {ronda} de la temporada {ano} se disputo el {ano}-{dia}. {resultado}",
+                        {"type": "race", "season": ano, "round": ronda})
+
+    r1, r3 = carrera(2025, 1, "03-16"), carrera(2025, 3, "04-06")
+    consulta = "que racha lleva Norris"
+    r = win_streak(consulta, [piloto, r3, r1])
+    assert "al menos 1" in r and "huecos" in r and "2 victorias" not in r, r
+    r = win_streak("mayor racha de Norris", [piloto, r3, r1])
+    assert "1 victoria" in r and "huecos" in r and "nunca" not in r, r
+    r = win_streak(consulta, [piloto, r3, carrera(2025, 2, "03-23", "Max Verstappen"), r1])
+    assert "lleva 1" in r and "huecos" not in r and "al menos" not in r, r
+    r = win_streak(consulta, [piloto, r1, carrera(2025, 2, "03-23", None)])
+    assert "No puedo confirmar" in r and "huecos" in r, r
+    for docs in ([piloto], [piloto, carrera(2025, 2, "03-23", None)]):
+        r = win_streak("racha de Norris en 2025", docs)
+        assert "No tengo resultados" in r and "2025" in r, r
+
+    inicio = carrera(2026, 1, "03-08")
+    r = win_streak(consulta, [piloto, inicio, carrera(2025, 23, "11-30")])
+    assert "al menos 1" in r and "huecos" in r, r
+    r = win_streak(consulta, [piloto, inicio, carrera(2025, 24, "12-07")])
+    assert "2 victorias" in r and "2025" in r and "2026" in r, r
+    r = win_streak(consulta, [piloto, inicio, carrera(2024, 24, "12-08")])
+    assert "al menos 1" in r and "huecos" in r, r
 
 
 def test_racha_en_datos_reales():
