@@ -86,8 +86,11 @@ pregunta ──> recuperacion (BM25 o embeddings) ──> fragmentos relevantes 
      las ganadas seguidas por ese piloto o equipo (con un ano, solo esa
      temporada), y "que racha lleva X" responde la racha viva al final
      de los datos, aunque sea cero, diciendo quien gano la ultima
-     carrera indexada. Una temporada sin carreras es ausencia
-     declarada y la respuesta nombra el rango de la base.
+     carrera indexada. Solo se unen victorias en rondas consecutivas;
+     entre temporadas, solo si consta la ultima ronda de un ano y la
+     primera del siguiente. Un hueco no cuenta como derrota: se avisa
+     y solo se afirma el tramo confirmado. Sin resultados utilizables
+     no se puede calcular una racha.
      La respuesta calculada es por temporada: una carrera concreta
      ("en que posicion quedo Norris en el GP de Las Vegas") o varios
      anos a la vez no se calculan y siguen el camino normal de
