@@ -197,6 +197,20 @@ python src/evaluate.py --retriever hybrid  # requiere OPENAI_API_KEY
 python src/evaluate.py --fail-under 0.7    # falla si hit@1 < 70%
 ```
 
+
+Para probar mas formulaciones sin cambiar la referencia de 10 preguntas:
+
+```bash
+python src/evaluate.py --questions data/eval_questions_extended.json
+```
+
+Este conjunto adicional incluye 12 preguntas en espanol sobre carreras,
+clasificaciones, reglamento, circuitos e historia. Mide la busqueda de
+fuentes, no la exactitud de la respuesta final. En BM25 y con este corpus,
+10 de 12 dan con el documento correcto en primer lugar; los dos casos
+sin acierto en el top 5 son los GP de Hungria (2021) y Singapur (2023),
+cuyos nombres en las fichas estan en ingles.
+
 ## Estructura
 
 ```
