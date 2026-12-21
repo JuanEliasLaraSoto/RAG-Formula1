@@ -207,9 +207,11 @@ python src/evaluate.py --questions data/eval_questions_extended.json
 Este conjunto adicional incluye 12 preguntas en espanol sobre carreras,
 clasificaciones, reglamento, circuitos e historia. Mide la busqueda de
 fuentes, no la exactitud de la respuesta final. En BM25 y con este corpus,
-10 de 12 dan con el documento correcto en primer lugar; los dos casos
-sin acierto en el top 5 son los GP de Hungria (2021) y Singapur (2023),
-cuyos nombres en las fichas estan en ingles.
+12 de 12 dan con el documento correcto en primer lugar, frente a 10 de
+12 antes de aplicar los alias de Grandes Premios a la busqueda. Por
+ejemplo, "GP de Hungria" y "GP de Singapur" recuperan las fichas que
+usan sus nombres en ingles. Un lugar mencionado sin un GP explicito,
+o un alias que identifica varias carreras, no activa esa expansion.
 
 ## Estructura
 
