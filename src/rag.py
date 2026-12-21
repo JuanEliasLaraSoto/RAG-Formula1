@@ -90,8 +90,7 @@ ALIAS_WEIGHT = 0.9
 # Nombres de carrera en espanol (o por circuito/ciudad) mapeados a los
 # tokens del nombre oficial en ingles que usan los documentos ("GP de
 # Espana" es el "Spanish Grand Prix"; "Abu Dabi" es "Abu Dhabi").
-# Solo para las respuestas calculadas de calendario: la busqueda sigue
-# con sus sinonimos.
+# Para calendario y, ante un GP explicito, para BM25.
 _RAW_GP_ALIASES = {
     "espana": "spanish", "cataluna": "spanish",
     "bahrein": "bahrain", "barein": "bahrain",
@@ -375,6 +374,38 @@ def _races_index(documents: list) -> list:
                        if tok not in ("grand", "prix") and len(tok) > 3}
         races.append((distintivos, name, d))
     return races
+
+
+def _gp_alias_matches(query: str, races: list, years: set[str]) -> tuple:
+    """(alias consultado, tokens expandidos, ids) para un solo GP inequívoco.
+
+    Un topónimo suelto no activa la expansión. Se mira solo el nombre
+    oficial de la ficha, no un país o ciudad mencionado en su texto.
+    Si en el alcance del año hay dos nombres posibles, no se elige uno.
+    """
+    q = normalize(query)
+    gps = list(re.finditer(r"\b(?:gp|gran premio|grand prix)\s+(?:(?:de|del|of)\s+)?([a-z]+)(?:\s+([a-z]+))?", q))
+    if len(gps) != 1 or len(years) > 1 or re.search(r"\bdonde\b", q):
+        return None, (), set()
+    gp = gps[0]
+    first, second = gp.group(1, 2)
+    if re.search(r"\b(?:y|o|vs|versus)\b", q[gp.start(1):]):
+        return None, (), set()
+    alias = stem(second) if first == "abu" and second else stem(first)
+    translated = GP_ALIASES.get(alias)
+    if not translated:
+        return None, (), set()
+    required = set(translated)
+    if first == "abu":
+        required.add("abu")
+    # _races_index descarta tokens cortos; para Abu Dabi se conserva
+    # tambien «Abu», de modo que no basta con «Dhabi» en el texto.
+    candidates = [(normalize(name).strip(), doc.id) for _, name, doc in races
+                  if (not years or str(doc.metadata.get("season", "")) in years)
+                  and required <= set(tokenize(name))]
+    if len({name for name, _ in candidates}) != 1:
+        return None, (), set()
+    return alias, translated, {doc_id for _, doc_id in candidates}
 
 
 def _mentions_race(question: str, documents: list) -> bool:
@@ -1142,6 +1173,7 @@ class BM25Index:
         self.k1 = k1
         self.b = b
         self.documents = documents
+        self.races = _races_index(documents)
         self.doc_tokens = [tokenize(d.text) for d in documents]
         self.doc_len = [len(t) for t in self.doc_tokens]
         self.avgdl = (sum(self.doc_len) / len(self.doc_len)) or 1.0
@@ -1193,12 +1225,20 @@ class BM25Index:
                 weighted.setdefault(syn, SYNONYM_WEIGHT)
             for alias in ALIASES.get(term, ()):
                 weighted.setdefault(alias, ALIAS_WEIGHT)
+        gp_alias, gp_tokens, gp_ids = _gp_alias_matches(query, self.races, years)
         scored = []
         for doc, tf, dl, rdate in zip(self.documents, self.tf, self.doc_len,
                                       self.race_dates):  # rdate solo en races
             score = 0.0
             covered: set[str] = set()
-            for tok, weight in weighted.items():
+            weights = weighted
+            if doc.metadata.get("type") == "race" and doc.id in gp_ids:
+                weights = weighted.copy()
+                for token in gp_tokens:
+                    weights.setdefault(token, ALIAS_WEIGHT)
+                covered.add(gp_alias)
+                covered.update(q_terms & {"gp", "gran", "premio", "grand", "prix"})
+            for tok, weight in weights.items():
                 freq = tf.get(tok, 0)
                 if not freq:
                     continue
