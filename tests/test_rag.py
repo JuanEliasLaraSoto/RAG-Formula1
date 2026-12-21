@@ -1479,6 +1479,37 @@ def test_racha_en_datos_reales():
     assert r and f"{mejor} victorias seguidas" in r, (r, piloto, mejor)
 
 
+def test_bm25_alias_de_gp_solo_con_referente_claro():
+    from rag import BM25Index, _gp_alias_matches
+
+    def carrera(id_, nombre, ano):
+        return Document(id_, f"El {nombre} de la temporada {ano} se disputo. Gano un piloto.",
+                        {"type": "race", "season": ano})
+
+    hungary = carrera("hu21", "Hungarian Grand Prix", 2021)
+    hungary_next = carrera("hu22", "Hungarian Grand Prix", 2022)
+    singapore = carrera("sg23", "Singapore Grand Prix", 2023)
+    bahrain = carrera("bh21", "Bahrain Grand Prix", 2021)
+    bahrain_alt = carrera("bh21-alt", "Bahrain Grand Prix in Malaysia", 2021)
+    no_carrera = Document("hist", "Un piloto nacio en Hungria en 2021.", {"type": "history"})
+    index = BM25Index([hungary_next, singapore, bahrain_alt, bahrain, no_carrera, hungary])
+    for pregunta, esperado in [
+        ("¿Quién ganó el GP de Hungría de 2021?", "hu21"),
+        ("¿Quién ganó el Gran Premio de Singapur de 2023?", "sg23"),
+    ]:
+        assert index.search(pregunta, top_k=1)[0][0].id == esperado
+    for pregunta, years in [
+        ("Qué piloto nació en Hungría en 2021", {"2021"}),
+        ("Dónde se corre el GP de Hungría", set()),
+        ("Quién ganó el GP de Baréin en 2021", {"2021"}),
+        ("Quién ganó el GP de Hungría o Singapur", set()),
+        ("Quién ganó el GP de Hungría en 2021 y 2022", {"2021", "2022"}),
+        ("Quién ganó el GP de Hungría en 2030", {"2030"}),
+    ]:
+        assert not _gp_alias_matches(pregunta, index.races, years)[2], pregunta
+    assert index.search("Qué piloto nació en Hungría en 2021", top_k=1)[0][0].id == "hist"
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
