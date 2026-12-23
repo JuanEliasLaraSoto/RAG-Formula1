@@ -145,6 +145,18 @@ python src/ask.py "quien gano el mundial de 2026?"
 python src/ask.py          # modo interactivo
 ```
 
+Usa `--sources` para ver los fragmentos que recupero el RAG junto a la
+respuesta, sin cambiar a JSON:
+
+```bash
+python src/ask.py --sources --top-k 3 "quien gano el GP de Hungria de 2021?"
+```
+
+Cada fragmento lleva su numero e ID del corpus. La lista muestra los
+resultados de busqueda, no solo las fuentes citadas en la respuesta ni
+todas las fichas usadas para un calculo. Tambien funciona en modo
+interactivo; para salida estructurada, usa `--json` en su lugar.
+
 ## Con datos reales de otra temporada
 
 ```bash
