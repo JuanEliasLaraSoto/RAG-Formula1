@@ -1510,6 +1510,35 @@ def test_bm25_alias_de_gp_solo_con_referente_claro():
     assert index.search("Qué piloto nació en Hungría en 2021", top_k=1)[0][0].id == "hist"
 
 
+def test_cli_lista_fragmentos_recuperados():
+    import json
+    import os
+    import subprocess
+    import tempfile
+
+    cli = Path(__file__).resolve().parents[1] / "src" / "ask.py"
+    with tempfile.TemporaryDirectory() as cwd:
+        corpus = Path(cwd) / "corpus.jsonl"
+        corpus.write_text(json.dumps({"id": "ejemplo-drs", "text": "DRS: abre el aleron."}) + "\n",
+                          encoding="utf-8")
+        env = dict(os.environ, PYTHONIOENCODING="utf-8")
+        env.pop("OPENAI_API_KEY", None)
+        cmd = [sys.executable, str(cli), "--data", str(corpus), "--retriever", "bm25"]
+
+        def run(*args, entrada=None, check=True):
+            return subprocess.run(cmd + list(args), input=entrada, check=check,
+                                  capture_output=True, encoding="utf-8", cwd=cwd,
+                                  env=env, timeout=15)
+
+        assert "Fragmentos recuperados:" not in run("que es DRS").stdout
+        sources = run("--sources", "--top-k", "1", "que es DRS").stdout
+        assert "[1] ejemplo-drs  DRS: abre el aleron." in sources, sources
+        assert json.loads(run("--json", "DRS").stdout)["sources"][0]["id"] == "ejemplo-drs"
+        assert "No se encontraron fragmentos." in run("--sources", "unicornio").stdout
+        assert "[1] ejemplo-drs" in run("--sources", entrada="DRS\nsalir\n").stdout
+        assert run("--json", "--sources", "DRS", check=False).returncode == 2
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
