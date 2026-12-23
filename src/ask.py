@@ -3,6 +3,7 @@
 Uso:
     python src/ask.py "Quien gano el mundial de 2024?"
     python src/ask.py            # modo interactivo
+    python src/ask.py --sources "que es el DRS?"
     python src/ask.py --data data/f1_data.jsonl --top-k 3 "pregunta"
     python src/ask.py --retriever embeddings "pregunta"   # requiere OPENAI_API_KEY
 """
@@ -34,7 +35,10 @@ def main() -> None:
     parser.add_argument("--retriever", choices=["bm25", "embeddings", "hybrid"], default=None,
                         help="Recuperador (por defecto RAG_RETRIEVER o bm25).")
     parser.add_argument("--top-k", type=int, default=5)
-    parser.add_argument("--json", action="store_true", help="Salida JSON con fuentes.")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true", help="Salida JSON con fuentes.")
+    output.add_argument("--sources", action="store_true",
+                        help="Muestra los fragmentos recuperados junto a la respuesta.")
     parser.add_argument("--no-diversify", action="store_true",
                         help="Desactiva la variedad por grupos en el top-k.")
     args = parser.parse_args()
@@ -51,6 +55,12 @@ def main() -> None:
             print(json.dumps(result, ensure_ascii=False, indent=2))
         else:
             print(result["answer"])
+            if args.sources:
+                print("\nFragmentos recuperados:")
+                if not result["sources"]:
+                    print("  No se encontraron fragmentos.")
+                for i, source in enumerate(result["sources"], start=1):
+                    print(f"  [{i}] {source['id']}  {source['text']}")
 
     if args.question:
         run(args.question)
