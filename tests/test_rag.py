@@ -1363,6 +1363,24 @@ def test_mejor_temporada_metrica_explicita():
     assert "2022" not in r and "2021" not in r, r
 
 
+def test_victoria_en_singular_en_respuestas_de_campeonato():
+    from rag import best_season, standing_lookup
+
+    referencias = [("pilotos", "Esteban Ocon", "standing", "driver", "Ocon"),
+                   ("constructores", "Alpine", "constructor_standing", "constructor", "Alpine")]
+    for campeonato, nombre, tipo_fila, tipo_ref, consulta in referencias:
+        # Acepta la frase antigua que genera el corpus y el singular natural.
+        for sufijo in ("victorias", "victoria"):
+            docs = [Document(id="s", text=(f"En el campeonato de {campeonato} 2021, "
+                             f"{nombre} termino en posicion 5 con 100 puntos y 1 {sufijo}."),
+                             metadata={"type": tipo_fila, "season": 2021}),
+                    Document(id="ref", text=nombre, metadata={"type": tipo_ref, "name": nombre})]
+            r = standing_lookup(f"cuantos puntos tiene {consulta} en 2021", docs)
+            assert r and "100 puntos y 1 victoria." in r, r
+            r = best_season(f"mejor temporada de {consulta}", docs)
+            assert r and "100 puntos y 1 victoria en el campeonato" in r, r
+
+
 def test_racha_de_victorias():
     # "mayor racha de X" / "que racha lleva X" recorren las carreras en
     # orden y cuentan las ganadas seguidas, declarando el rango de la
