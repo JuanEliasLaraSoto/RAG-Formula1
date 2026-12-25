@@ -349,11 +349,11 @@ def count_wins(question: str, documents: list, coverage: dict | None = None) -> 
 _STANDING_RE = re.compile(
     r"En el campeonato de pilotos (\d{4}), (.+?) "
     r"(ocupa la posicion|termino en posicion) (\d+) con ([\d.]+) puntos"
-    r"(?: y (\d+) victorias)?")
+    r"(?: y (\d+) victorias?\b)?")
 _CONSTRUCTOR_STANDING_RE = re.compile(
     r"En el campeonato de constructores (\d{4}), (.+?) "
     r"(ocupa la posicion|termino en posicion) (\d+) con ([\d.]+) puntos"
-    r"(?: y (\d+) victorias)?")
+    r"(?: y (\d+) victorias?\b)?")
 
 
 def _races_index(documents: list) -> list:
@@ -506,7 +506,7 @@ def standing_lookup(question: str, documents: list,
     msg = (f"Segun los datos indexados, {entity} {verbo} la posicion {pos} "
            f"del campeonato de {campeonato} de {year} con {pts} puntos")
     if wins and wins != "0":
-        msg += f" y {wins} victorias"
+        msg += _frase_victorias(row)
     msg += "."
     if coverage and year == seasons[-1]:
         msg += (f"\n\n(Datos indexados hasta el "
@@ -984,7 +984,10 @@ def _frase_posicion(m) -> str:
 
 
 def _frase_victorias(m) -> str:
-    return f" y {m.group(6)} victorias" if m.group(6) else ""
+    n = m.group(6)
+    if n is None:
+        return ""
+    return f" y {n} {'victoria' if int(n) == 1 else 'victorias'}"
 
 
 # Ultima ronda de cada calendario cerrado del corpus, verificada en
