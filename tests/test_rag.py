@@ -1557,6 +1557,99 @@ def test_cli_lista_fragmentos_recuperados():
         assert run("--json", "--sources", "DRS", check=False).returncode == 2
 
 
+def test_comparativa_historica_de_victorias():
+    # "quien ha ganado mas carreras, X o Y" sin temporada: recuento de
+    # todas las temporadas indexadas, con el rango de la base declarado.
+    from rag import career_comparison
+
+    def race(sid, gp, season, fecha, ganador, equipo):
+        return Document(id=sid, text=(f"El {gp} Grand Prix de la temporada {season} se disputo el {fecha}. "
+                                      f"Gano {ganador} con {equipo} en un tiempo de 1:30:00.000."),
+                        metadata={"type": "race", "season": season})
+
+    docs = [race("r1", "Bahrain", 2024, "2024-03-02", "Max Verstappen", "Red Bull"),
+            race("r2", "Monaco", 2024, "2024-05-26", "Max Verstappen", "Red Bull"),
+            race("r3", "Monza", 2025, "2025-09-07", "Max Verstappen", "Red Bull"),
+            race("r4", "Silverstone", 2025, "2025-07-06", "Lando Norris", "McLaren"),
+            Document(id="d1", text="Max Verstappen es un piloto.",
+                     metadata={"type": "driver", "name": "Max Verstappen"}),
+            Document(id="d2", text="Lando Norris es un piloto.",
+                     metadata={"type": "driver", "name": "Lando Norris"}),
+            Document(id="t1", text="McLaren es un equipo.",
+                     metadata={"type": "constructor", "name": "McLaren"}),
+            Document(id="t2", text="Red Bull es un equipo.",
+                     metadata={"type": "constructor", "name": "Red Bull"})]
+    r = career_comparison("quien ha ganado mas carreras, Verstappen o Norris", docs)
+    assert r and "En los datos indexados (2024 a 2025)" in r, r
+    assert "Max Verstappen suma 3 victorias" in r, r
+    assert "Lando Norris suma 1 victoria" in r, r
+    assert "Max Verstappen va por delante" in r, r
+    r = career_comparison("quien ha ganado mas carreras, Norris o Verstappen", docs)
+    assert r and r.index("Lando Norris") < r.index("Max Verstappen"), r
+    r = career_comparison("quien ha ganado mas carreras, McLaren o Red Bull", docs)
+    assert r and "Red Bull suma 3 victorias" in r and "McLaren suma 1 victoria" in r, r
+    assert "Red Bull va por delante" in r, r
+    docs_empate = docs + [race("r5", "Spa", 2025, "2025-07-27", "Lando Norris", "McLaren"),
+                          race("r6", "Suzuka", 2025, "2025-04-06", "Lando Norris", "McLaren")]
+    r = career_comparison("quien ha ganado mas carreras, Verstappen o Norris", docs_empate)
+    assert r and "van empatados" in r, r
+    docs_uno_cero = docs[:3] + [docs[4], docs[5]]
+    r = career_comparison("quien ha ganado mas carreras, Verstappen o Norris", docs_uno_cero)
+    assert r and "Lando Norris no ha ganado ninguna carrera" in r, r
+    docs_cero = [race("r1", "Bahrain", 2024, "2024-03-02", "Max Verstappen", "Red Bull"),
+                 Document(id="d2", text="Lando Norris es un piloto.",
+                          metadata={"type": "driver", "name": "Lando Norris"}),
+                 Document(id="d3", text="Fernando Alonso es un piloto.",
+                          metadata={"type": "driver", "name": "Fernando Alonso"})]
+    r = career_comparison("quien ha ganado mas carreras, Alonso o Norris", docs_cero)
+    assert r and "ni Fernando Alonso ni Lando Norris han ganado ninguna carrera" in r, r
+    from rag import BM25Index, corpus_coverage
+
+    rag = F1Rag.__new__(F1Rag)
+    rag.documents = docs
+    rag.index = BM25Index(docs)
+    rag.coverage = corpus_coverage(docs)
+    a = rag.ask("quien ha ganado mas carreras, Verstappen o Norris")
+    assert "Max Verstappen suma 3 victorias" in a["answer"], a["answer"]
+    assert a["answer"].count("Datos indexados hasta el") == 1, a["answer"]
+
+
+def test_comparativa_historica_no_se_sale_de_su_terreno():
+    # La comparativa historica no sustituye a las respuestas que ya
+    # existian: con temporada, actualidad, carrera concreta, apodo
+    # ambiguo o una sola mencion, la pregunta sigue su camino.
+    from rag import career_comparison
+
+    def race(sid, gp, season, fecha, ganador, equipo):
+        return Document(id=sid, text=(f"El {gp} Grand Prix de la temporada {season} se disputo el {fecha}. "
+                                      f"Gano {ganador} con {equipo} en un tiempo de 1:30:00.000."),
+                        metadata={"type": "race", "season": season})
+
+    docs = [race("r1", "Bahrain", 2024, "2024-03-02", "Max Verstappen", "Red Bull"),
+            Document(id="d1", text="Max Verstappen es un piloto.",
+                     metadata={"type": "driver", "name": "Max Verstappen"}),
+            Document(id="d2", text="Lando Norris es un piloto.",
+                     metadata={"type": "driver", "name": "Lando Norris"}),
+            Document(id="d3", text="Kimi Raikkonen es un piloto.",
+                     metadata={"type": "driver", "name": "Kimi Raikkonen"}),
+            Document(id="d4", text="Andrea Kimi Antonelli es un piloto.",
+                     metadata={"type": "driver", "name": "Andrea Kimi Antonelli"})]
+    assert career_comparison(
+        "quien ha ganado mas carreras en 2024, Verstappen o Norris", docs) is None
+    assert career_comparison(
+        "quien ha ganado mas carreras esta temporada, Verstappen o Norris", docs) is None
+    assert career_comparison(
+        "quien ha ganado mas carreras en Bahrain, Verstappen o Norris", docs) is None
+    assert career_comparison(
+        "quien ha ganado mas carreras, Kimi o Norris", docs) is None
+    assert career_comparison("quien ha ganado mas carreras, Verstappen", docs) is None
+    assert career_comparison("quien ha ganado mas carreras", docs) is None
+    assert career_comparison(
+        "quien ha sumado mas puntos, Verstappen o Norris", docs) is None
+    assert career_comparison(
+        "compara las victorias de Verstappen y Norris", docs) is None
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
