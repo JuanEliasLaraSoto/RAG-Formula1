@@ -662,6 +662,50 @@ def calendar_lookup(question: str, documents: list,
     return None
 
 
+def _names_of(documents: list, types: tuple) -> set:
+    """Nombres de los documentos de esos tipos ("driver", "constructor"...)."""
+    return {d.metadata["name"] for d in documents
+            if d.metadata.get("type") in types and d.metadata.get("name")}
+
+
+def _mention_groups(question: str, names: set) -> list:
+    """Asocia cada mencion de la consulta a su referente, sin mirar filas.
+
+    Un grupo de un solo nombre es un referente explicito; un grupo con
+    varios nombres es un empate ("Kimi" a secas vale para Raikkonen y
+    Antonelli) que solo una fila de la temporada puede desempatar. El
+    nombre completo o el apellido mandan sobre un token suelto ("Kimi
+    Antonelli" es Antonelli) y un token ya tomado no vuelve a contar. Los
+    tokens de 3 letras o menos no cuentan como mencion. Lo usan
+    head_to_head y career_comparison.
+    """
+    expanded = set(tokenize(question))
+    for t in set(expanded):
+        expanded.update(ALIASES.get(t, ()))
+
+    def cubre(nombre: str) -> set:
+        return {tok for tok in tokenize(nombre)
+                if len(tok) > 3 and tok in expanded}
+
+    restantes = set(names)
+    cubiertos: set = set()
+    out: list = []
+    while restantes:
+        mejor_set: set = set()
+        for n in sorted(restantes):
+            c = cubre(n) - cubiertos
+            if len(c) > len(mejor_set):
+                mejor_set = c
+        if not mejor_set:
+            break
+        grupo = [n for n in sorted(restantes)
+                 if cubre(n) - cubiertos == mejor_set]
+        out.append(grupo)
+        cubiertos |= mejor_set
+        restantes -= set(grupo)
+    return out
+
+
 def head_to_head(question: str, documents: list,
                  coverage: dict | None = None) -> str | None:
     """Comparativa calculada entre dos pilotos (o dos equipos) de una
@@ -695,45 +739,8 @@ def head_to_head(question: str, documents: list,
 
     # Referentes de la consulta, con los apodos expandidos como en
     # _resolve_entity.
-    expanded = set(q_tokens)
-    for t in q_tokens:
-        expanded.update(ALIASES.get(t, ()))
-    drivers = {d.metadata["name"] for d in documents
-               if d.metadata.get("type") == "driver" and d.metadata.get("name")}
-    teams = {d.metadata["name"] for d in documents
-             if d.metadata.get("type") in ("constructor", "team")
-             and d.metadata.get("name")}
-
-    def cubre(nombre: str) -> set:
-        # Palabras de la consulta (con apodos expandidos) que cubre este
-        # nombre; los tokens de 3 letras o menos no cuentan.
-        return {tok for tok in tokenize(nombre)
-                if len(tok) > 3 and tok in expanded}
-
-    def grupos(names: set) -> list:
-        # Asocia cada mencion a su referente ANTES de mirar filas: el
-        # nombre completo o el apellido mandan sobre un token suelto
-        # ("Kimi Antonelli" es Antonelli, no tambien Raikkonen) y un
-        # token ya tomado no vuelve a contar. A cobertura identica
-        # ("Kimi" a secas vale para dos) los empatados quedan en el
-        # mismo grupo y los desempata la temporada mas abajo.
-        restantes = set(names)
-        cubiertos: set = set()
-        out: list = []
-        while restantes:
-            mejor_set: set = set()
-            for n in sorted(restantes):
-                c = cubre(n) - cubiertos
-                if len(c) > len(mejor_set):
-                    mejor_set = c
-            if not mejor_set:
-                break
-            grupo = [n for n in sorted(restantes)
-                     if cubre(n) - cubiertos == mejor_set]
-            out.append(grupo)
-            cubiertos |= mejor_set
-            restantes -= set(grupo)
-        return out
+    drivers = _names_of(documents, ("driver",))
+    teams = _names_of(documents, ("constructor", "team"))
 
     coverage = coverage if coverage is not None else corpus_coverage(documents)
 
@@ -750,8 +757,8 @@ def head_to_head(question: str, documents: list,
 
     # Sin ano, la temporada mas reciente de los datos.
     es_equipo = None
-    gs_drivers = grupos(drivers)
-    gs_teams = grupos(teams)
+    gs_drivers = _mention_groups(question, drivers)
+    gs_teams = _mention_groups(question, teams)
     if len(gs_drivers) == 2:
         doc_type, patron, campeonato = "standing", _STANDING_RE, "pilotos"
         es_equipo = False
@@ -821,6 +828,105 @@ def head_to_head(question: str, documents: list,
     if coverage and year == seasons[-1]:
         msg += (f"\n\n(Datos indexados hasta el "
                 f"{coverage['ultima_carrera']}, {coverage['fecha']}.")
+    return msg
+
+
+def _clausula_victorias(nombre: str, n: int) -> str:
+    """Como suena el recuento de un piloto o equipo dentro de la frase."""
+    if n == 0:
+        return f"{nombre} no ha ganado ninguna carrera"
+    return f"{nombre} suma {n} victoria" + ("" if n == 1 else "s")
+
+
+def career_comparison(question: str, documents: list,
+                      coverage: dict | None = None) -> str | None:
+    """Comparativa calculada de victorias entre dos pilotos o dos equipos a
+    lo largo de TODAS las temporadas indexadas: "quien ha ganado mas
+    carreras, Verstappen o Norris".
+
+    Es la version sin temporada de head_to_head para el recuento de
+    victorias: con un ano, con palabras de actualidad o con una carrera
+    concreta la consulta vuelve a su camino normal (count_wins o la
+    busqueda). Sin dos referentes inequivocos no se fuerza nada: un apodo
+    compartido ("Kimi") deja la pregunta sin responder. La frase declara
+    el rango de temporadas de la base y hasta que carrera llegan los datos,
+    porque la base no cubre toda la historia de la F1.
+    """
+    q = normalize(question)
+    q_tokens = set(tokenize(question))
+    # "quien" y "mas" son stopwords y no llegan a los tokens.
+    if not re.search(r"\bquien", q):
+        return None
+    if not re.search(r"\bmas\b", q) and "delante" not in q_tokens:
+        return None  # sin comparacion explicita no hay comparativa
+    metrica = ("victoria" in q_tokens or "triunfo" in q_tokens
+               or ("carrera" in q_tokens
+                   and re.search(r"\bgan", q) is not None))
+    if not metrica:
+        return None  # puntos, podios o poles no se calculan aqui
+    if (extract_years(question) or "temporada" in q_tokens
+            or has_recency_intent(question)
+            or _mentions_race(question, documents)):
+        return None  # una temporada o una carrera concreta no es historico
+
+    gs_drivers = _mention_groups(question, _names_of(documents, ("driver",)))
+    gs_teams = _mention_groups(question,
+                               _names_of(documents, ("constructor", "team")))
+    if len(gs_drivers) == 2 and all(len(g) == 1 for g in gs_drivers):
+        es_equipo, gs = False, gs_drivers
+    elif len(gs_teams) == 2 and all(len(g) == 1 for g in gs_teams):
+        es_equipo, gs = True, gs_teams
+    else:
+        return None  # sin dos referentes inequivocos no hay comparativa
+
+    seasons = sorted({str(d.metadata.get("season")) for d in documents
+                      if d.metadata.get("type") == "race"})
+    if not seasons:
+        return None
+    coverage = coverage if coverage is not None else corpus_coverage(documents)
+
+    def victorias(nombre: str) -> int:
+        total = 0
+        for d in documents:
+            if d.metadata.get("type") != "race":
+                continue
+            m = _RACE_WIN_RE.search(d.text)
+            if not m:
+                continue
+            if es_equipo:
+                tq, te = set(tokenize(m.group(2))), set(tokenize(nombre))
+                if tq <= te or te <= tq:
+                    total += 1
+            elif m.group(1) == nombre:
+                total += 1
+        return total
+
+    # El orden de la frase sigue el orden de la pregunta.
+    orden = {tok: i for i, tok in enumerate(tokenize(question))}
+
+    def posicion(nombre: str) -> int:
+        puestos = [orden[tok] for tok in tokenize(nombre)
+                   if len(tok) > 3 and tok in orden]
+        return min(puestos) if puestos else len(orden)
+
+    gs = sorted(gs, key=lambda g: posicion(g[0]))
+    na, nb = gs[0][0], gs[1][0]
+    ca, cb = victorias(na), victorias(nb)
+    rango = f"{seasons[0]} a {seasons[-1]}" if len(seasons) > 1 else seasons[0]
+    if ca == 0 and cb == 0:
+        msg = (f"En los datos indexados ({rango}), ni {na} ni {nb} "
+               f"han ganado ninguna carrera.")
+    else:
+        msg = (f"En los datos indexados ({rango}), "
+               f"{_clausula_victorias(na, ca)} y "
+               f"{_clausula_victorias(nb, cb)}")
+        if ca == cb:
+            msg += ": van empatados."
+        else:
+            msg += f": {na if ca > cb else nb} va por delante."
+    if coverage:
+        msg += (f"\n\n(Datos indexados hasta el "
+                f"{coverage['ultima_carrera']}, {coverage['fecha']}.)")
     return msg
 
 
@@ -1550,10 +1656,13 @@ class F1Rag:
         standing = standing_lookup(question, self.documents, coverage=self.coverage)
         calendario = calendar_lookup(question, self.documents, coverage=self.coverage)
         cara_a_cara = head_to_head(question, self.documents, coverage=self.coverage)
+        historico = career_comparison(question, self.documents,
+                                      coverage=self.coverage)
         mejor_temporada = best_season(question, self.documents, coverage=self.coverage)
         racha = win_streak(question, self.documents, coverage=self.coverage)
         calculado = (racha or counting or standing or calendario
-                     or cara_a_cara or mejor_temporada)  # una consulta no dispara dos
+                     or cara_a_cara or historico
+                     or mejor_temporada)  # una consulta no dispara dos
         prompt = build_prompt(question, results)
         if os.environ.get("OPENAI_API_KEY"):
             if calculado:
