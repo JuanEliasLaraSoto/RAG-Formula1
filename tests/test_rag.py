@@ -1650,6 +1650,68 @@ def test_comparativa_historica_no_se_sale_de_su_terreno():
         "compara las victorias de Verstappen y Norris", docs) is None
 
 
+def test_comparativa_historica_filtrada_por_constructor():
+    # "quien ha ganado mas carreras con <equipo>, X o Y" cuenta solo lo
+    # ganado con ese constructor: el filtro puede cambiar el lider.
+    from rag import career_comparison
+
+    def race(sid, gp, season, fecha, ganador, equipo):
+        return Document(id=sid, text=(f"El {gp} Grand Prix de la temporada {season} se disputo el {fecha}. "
+                                      f"Gano {ganador} con {equipo} en un tiempo de 1:30:00.000."),
+                        metadata={"type": "race", "season": season})
+
+    docs = [race("r1", "Bahrain", 2024, "2024-03-02", "Lewis Hamilton", "Mercedes"),
+            race("r2", "Silverstone", 2024, "2024-07-07", "Lewis Hamilton", "Mercedes"),
+            race("r3", "Monza", 2025, "2025-09-07", "Lewis Hamilton", "Ferrari"),
+            race("r4", "Monaco", 2025, "2025-05-25", "Charles Leclerc", "Ferrari"),
+            race("r5", "Spa", 2025, "2025-07-27", "Charles Leclerc", "Ferrari"),
+            Document(id="d1", text="Lewis Hamilton es un piloto.",
+                     metadata={"type": "driver", "name": "Lewis Hamilton"}),
+            Document(id="d2", text="Charles Leclerc es un piloto.",
+                     metadata={"type": "driver", "name": "Charles Leclerc"}),
+            Document(id="t1", text="Ferrari es un equipo.",
+                     metadata={"type": "constructor", "name": "Ferrari"}),
+            Document(id="t2", text="Mercedes es un equipo.",
+                     metadata={"type": "constructor", "name": "Mercedes"}),
+            Document(id="t3", text="Alpine F1 Team es un equipo.",
+                     metadata={"type": "constructor", "name": "Alpine F1 Team"})]
+    # Sin filtro manda Hamilton (3 a 2).
+    r = career_comparison("quien ha ganado mas carreras, Hamilton o Leclerc", docs)
+    assert r and "Lewis Hamilton suma 3 victorias" in r, r
+    assert "Charles Leclerc suma 2 victorias" in r, r
+    assert "Lewis Hamilton va por delante" in r, r
+    # Con Ferrari manda Leclerc (2 a 1) y la frase dice el filtro.
+    r = career_comparison(
+        "quien ha ganado mas carreras con Ferrari, Hamilton o Leclerc", docs)
+    assert r and "con Ferrari, Lewis Hamilton suma 1 victoria" in r, r
+    assert "Charles Leclerc suma 2 victorias" in r, r
+    assert "Charles Leclerc va por delante" in r, r
+    # Cero medido con el filtro: el piloto no desaparece de la frase.
+    r = career_comparison(
+        "quien ha ganado mas carreras con Mercedes, Hamilton o Leclerc", docs)
+    assert r and "Lewis Hamilton suma 2 victorias" in r, r
+    assert "Charles Leclerc no ha ganado ninguna carrera" in r, r
+    assert "Lewis Hamilton va por delante" in r, r
+    # Ninguno de los dos con ese equipo: se declara, no se inventa.
+    r = career_comparison(
+        "quien ha ganado mas carreras con Alpine, Hamilton o Leclerc", docs)
+    assert r and ("ni Lewis Hamilton ni Charles Leclerc han ganado ninguna "
+                  "carrera con Alpine F1 Team") in r, r
+    # Dos constructores en una comparativa de pilotos: no se reparte en
+    # silencio, la pregunta sigue su camino normal.
+    assert career_comparison(
+        "quien ha ganado mas carreras con Ferrari o Mercedes, Hamilton o Leclerc",
+        docs) is None
+    # Una comparativa de equipos no deja fuera a los pilotos nombrados.
+    assert career_comparison(
+        "quien ha ganado mas carreras, Ferrari o Leclerc", docs) is None
+    # Equipo contra equipo no cambia por el filtro.
+    r = career_comparison("quien ha ganado mas carreras, Ferrari o Mercedes", docs)
+    assert r and "Ferrari suma 3 victorias" in r and "Mercedes suma 2 victorias" in r, r
+    assert "Ferrari va por delante" in r, r
+    assert "con " not in r, r
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
