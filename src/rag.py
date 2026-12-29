@@ -851,6 +851,12 @@ def career_comparison(question: str, documents: list,
     compartido ("Kimi") deja la pregunta sin responder. La frase declara
     el rango de temporadas de la base y hasta que carrera llegan los datos,
     porque la base no cubre toda la historia de la F1.
+
+    Si la pregunta restringe un constructor ("quien ha ganado mas carreras
+    con Ferrari, Hamilton o Alonso"), se cuentan solo las victorias
+    ganadas con ese equipo y la frase lo dice. Con dos constructores en
+    una comparativa de pilotos no se reparte en silencio: la pregunta
+    sigue su camino normal.
     """
     q = normalize(question)
     q_tokens = set(tokenize(question))
@@ -874,16 +880,40 @@ def career_comparison(question: str, documents: list,
                                _names_of(documents, ("constructor", "team")))
     if len(gs_drivers) == 2 and all(len(g) == 1 for g in gs_drivers):
         es_equipo, gs = False, gs_drivers
-    elif len(gs_teams) == 2 and all(len(g) == 1 for g in gs_teams):
+    elif (len(gs_teams) == 2 and all(len(g) == 1 for g in gs_teams)
+          and not gs_drivers):
+        # Equipo contra equipo solo si la pregunta no nombra pilotos: una
+        # comparativa de equipos no puede dejar fuera a los pilotos
+        # mencionados ("quien ha ganado mas, McLaren o Norris").
         es_equipo, gs = True, gs_teams
     else:
         return None  # sin dos referentes inequivocos no hay comparativa
+
+    # Restriccion explicita de constructor en una comparativa de pilotos
+    # ("... con Ferrari, Hamilton o Alonso"): se cuenta solo lo ganado con
+    # ese equipo. Con dos constructores, o con uno ambiguo, no se reparte
+    # en silencio y la consulta sigue su camino normal.
+    equipo = None
+    if not es_equipo and gs_teams:
+        if len(gs_teams) > 1 or len(gs_teams[0]) != 1:
+            return None
+        equipo = gs_teams[0][0]
 
     seasons = sorted({str(d.metadata.get("season")) for d in documents
                       if d.metadata.get("type") == "race"})
     if not seasons:
         return None
     coverage = coverage if coverage is not None else corpus_coverage(documents)
+
+    filtro = set(tokenize(equipo)) if equipo else set()
+
+    def con_el_equipo(texto_equipo: str) -> bool:
+        # Sin filtro vale cualquier carrera; con filtro, solo las ganadas
+        # con ese constructor (mismo criterio de tokens que los equipos).
+        if not filtro:
+            return True
+        tq = set(tokenize(texto_equipo))
+        return tq <= filtro or filtro <= tq
 
     def victorias(nombre: str) -> int:
         total = 0
@@ -897,7 +927,7 @@ def career_comparison(question: str, documents: list,
                 tq, te = set(tokenize(m.group(2))), set(tokenize(nombre))
                 if tq <= te or te <= tq:
                     total += 1
-            elif m.group(1) == nombre:
+            elif m.group(1) == nombre and con_el_equipo(m.group(2)):
                 total += 1
         return total
 
@@ -913,11 +943,13 @@ def career_comparison(question: str, documents: list,
     na, nb = gs[0][0], gs[1][0]
     ca, cb = victorias(na), victorias(nb)
     rango = f"{seasons[0]} a {seasons[-1]}" if len(seasons) > 1 else seasons[0]
+    con = f"con {equipo}, " if equipo else ""
+    sufijo_equipo = f" con {equipo}" if equipo else ""
     if ca == 0 and cb == 0:
         msg = (f"En los datos indexados ({rango}), ni {na} ni {nb} "
-               f"han ganado ninguna carrera.")
+               f"han ganado ninguna carrera{sufijo_equipo}.")
     else:
-        msg = (f"En los datos indexados ({rango}), "
+        msg = (f"En los datos indexados ({rango}), {con}"
                f"{_clausula_victorias(na, ca)} y "
                f"{_clausula_victorias(nb, cb)}")
         if ca == cb:
