@@ -73,11 +73,17 @@ pregunta ──> recuperacion (BM25 o embeddings) ──> fragmentos relevantes 
      victorias de cada uno en todas las temporadas indexadas y dice
      quien va por delante, con el rango de temporadas de la base y
      hasta que carrera llegan los datos. Vale para pilotos y equipos.
-     Con un ano, con una carrera concreta o con palabras de actualidad
-     ("esta temporada") la pregunta vuelve a su camino normal: la
-     comparativa historica no elige un periodo en silencio. Sin dos
-     referentes inequivocos no se responde: "Kimi" a secas vale para
-     dos pilotos y no se fuerza.
+     Si la pregunta restringe un constructor ("quien ha ganado mas
+     carreras con Ferrari, Hamilton o Alonso"), solo cuenta las
+     victorias ganadas con ese equipo y lo dice en la frase; con dos
+     constructores en una comparativa de pilotos no se reparte en
+     silencio. Con un ano, con una carrera concreta o con palabras de
+     actualidad ("esta temporada") la pregunta vuelve a su camino
+     normal: la comparativa historica no elige un periodo en silencio.
+     Sin dos referentes inequivocos no se responde: "Kimi" a secas vale
+     para dos pilotos y no se fuerza, y una comparativa de equipos no
+     deja fuera a los pilotos mencionados ("quien ha ganado mas,
+     McLaren o Norris" no se calcula).
      Y la mejor (o peor) temporada de un piloto o equipo ("cual fue la
      mejor temporada de Verstappen", "la peor temporada de Ferrari")
      se calcula leyendo todas sus clasificaciones de la base: por
