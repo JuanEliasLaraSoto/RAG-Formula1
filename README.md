@@ -43,7 +43,11 @@ pregunta ──> recuperacion (BM25 o embeddings) ──> fragmentos relevantes 
      tiene McLaren en 2025") se responden con el numero calculado de las
      carreras del corpus, con la lista de grandes premios si son pocas;
      sin ano, el recuento abarca todas las temporadas de los datos y lo
-     dice. Si el ano pedido no tiene carreras indexadas, la respuesta lo
+     dice. Si la pregunta restringe un constructor ("cuantas carreras
+     gano Hamilton con Ferrari"), solo cuenta las victorias ganadas con
+     ese equipo y lo dice en la frase; con dos constructores en la
+     misma pregunta no se fuerza el recuento. Si el ano pedido no tiene
+     carreras indexadas, la respuesta lo
      dice como ausencia de datos (y hasta que temporada llega la base),
      no como un cero: el cero se reserva para temporadas cubiertas. Y si
      el recuento toca la ultima temporada del corpus, que puede ir
