@@ -1712,6 +1712,49 @@ def test_comparativa_historica_filtrada_por_constructor():
     assert "con " not in r, r
 
 
+def test_recuento_de_victorias_filtrado_por_constructor():
+    # "cuantas carreras gano X con <equipo>" cuenta solo lo ganado con
+    # ese constructor y lo dice; con dos equipos no se fuerza.
+    from rag import count_wins
+
+    def race(sid, gp, season, fecha, ganador, equipo):
+        return Document(id=sid, text=(f"El {gp} Grand Prix de la temporada {season} se disputo el {fecha}. "
+                                      f"Gano {ganador} con {equipo} en un tiempo de 1:30:00.000."),
+                        metadata={"type": "race", "season": season})
+
+    docs = [race("r1", "Bahrain", 2024, "2024-03-02", "Lewis Hamilton", "Mercedes"),
+            race("r2", "Silverstone", 2024, "2024-07-07", "Lewis Hamilton", "Mercedes"),
+            race("r3", "Barcelona", 2025, "2025-06-01", "Lewis Hamilton", "Ferrari"),
+            race("r4", "Monaco", 2025, "2025-05-25", "Charles Leclerc", "Ferrari"),
+            Document(id="d1", text="Lewis Hamilton es un piloto.",
+                     metadata={"type": "driver", "name": "Lewis Hamilton"}),
+            Document(id="d2", text="Lando Norris es un piloto.",
+                     metadata={"type": "driver", "name": "Lando Norris"}),
+            Document(id="t1", text="Ferrari es un equipo.",
+                     metadata={"type": "constructor", "name": "Ferrari"}),
+            Document(id="t2", text="Mercedes es un equipo.",
+                     metadata={"type": "constructor", "name": "Mercedes"})]
+    # Sin filtro, el recuento de siempre.
+    r = count_wins("cuantas carreras gano Hamilton", docs)
+    assert r and "Lewis Hamilton gano 3 carreras" in r, r
+    assert "con Ferrari" not in r, r
+    # Con constructor, solo lo ganado con ese equipo, y se dice.
+    r = count_wins("cuantas carreras gano Hamilton con Ferrari", docs)
+    assert r and "Lewis Hamilton gano 1 carrera con Ferrari" in r, r
+    r = count_wins("cuantas victorias tiene Hamilton con Mercedes", docs)
+    assert r and "Lewis Hamilton gano 2 carreras con Mercedes" in r, r
+    # Cero medido con el filtro: se declara, no se cae al total.
+    r = count_wins("cuantas carreras gano Norris con Ferrari", docs)
+    assert r and "Lando Norris no gano ninguna carrera con Ferrari" in r, r
+    # Dos constructores en la misma pregunta: no se fuerza.
+    assert count_wins(
+        "cuantas carreras gano Hamilton con Ferrari o Mercedes", docs) is None
+    # El recuento por equipo no cambia.
+    r = count_wins("cuantas carreras gano Ferrari", docs)
+    assert r and "Ferrari gano 2 carreras" in r, r
+    assert "con Ferrari" not in r, r
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
