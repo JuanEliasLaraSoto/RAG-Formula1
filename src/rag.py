@@ -266,6 +266,11 @@ def count_wins(question: str, documents: list, coverage: dict | None = None) -> 
     Devuelve None si la consulta no es de recuento o el piloto/equipo es
     ambiguo (misma regla que con Kimi: sin contexto no se fuerza).
 
+    Si la pregunta restringe un constructor ("cuantas carreras gano
+    Hamilton con Ferrari"), se cuentan solo las carreras ganadas con ese
+    equipo y la frase lo dice. Con dos constructores, o con uno ambiguo,
+    el recuento no se fuerza.
+
     Una temporada pedida sin carreras indexadas es ausencia de datos, no
     un cero: la respuesta dice que faltan esos datos y hasta donde llega
     la base. Y cuando el recuento toca la ultima temporada del corpus,
@@ -280,6 +285,19 @@ def count_wins(question: str, documents: list, coverage: dict | None = None) -> 
     entity, is_team = _resolve_entity(question, documents)
     if entity is None:
         return None
+
+    # Restriccion explicita de constructor en un recuento de piloto: solo
+    # cuentan las carreras ganadas con ese equipo. Si la pregunta nombra
+    # dos constructores, o uno ambiguo, el recuento no se fuerza.
+    equipo = None
+    if not is_team:
+        gs_teams = _mention_groups(
+            question, _names_of(documents, ("constructor", "team")))
+        if gs_teams:
+            if len(gs_teams) > 1 or len(gs_teams[0]) != 1:
+                return None
+            equipo = gs_teams[0][0]
+    filtro = set(tokenize(equipo)) if equipo else set()
 
     coverage = coverage if coverage is not None else corpus_coverage(documents)
     years = extract_years(question)
@@ -316,6 +334,9 @@ def count_wins(question: str, documents: list, coverage: dict | None = None) -> 
             hit = tq <= te or te <= tq
         else:
             hit = winner == entity
+            if hit and filtro:
+                tq = set(tokenize(team))
+                hit = tq <= filtro or filtro <= tq
         if hit:
             gp = re.search(r"^[Ee]l (.+?) de la temporada", d.text)
             fecha = _RACE_DATE_RE.search(d.text)
@@ -329,13 +350,15 @@ def count_wins(question: str, documents: list, coverage: dict | None = None) -> 
     else:
         scope = "en los datos"
     n = len(wins)
+    con = f"con {equipo} " if equipo else ""
     if n == 0:
-        msg = f"Segun los datos indexados, {entity} no gano ninguna carrera {scope}."
+        msg = (f"Segun los datos indexados, {entity} no gano ninguna "
+               f"carrera {con}{scope}.")
     else:
         lista = ", ".join(gp for _, gp in wins[:8])
         sufijo = f": {lista}" if n <= 8 else ""
         msg = (f"Segun los datos indexados, {entity} gano {n} "
-               f"carrera{'s' if n != 1 else ''} {scope}{sufijo}.")
+               f"carrera{'s' if n != 1 else ''} {con}{scope}{sufijo}.")
     if ausentes:
         msg += f" (sin carreras indexadas de {' y '.join(sorted(ausentes))})"
     # Si el recuento toca la ultima temporada del corpus, esa temporada
