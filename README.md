@@ -125,7 +125,18 @@ pregunta ──> recuperacion (BM25 o embeddings) ──> fragmentos relevantes 
      en los datos, nunca una fecha inventada. Y el calendario solo
      responde cuando la pregunta es de carrera: "cuando se proclamo
      campeon Antonelli" sigue el camino normal de busqueda, que es
-     donde esta el fechado del titulo. Ademas, el top-k es variado por construccion: como mucho
+     donde esta el fechado del titulo.
+     Los podios tambien se responden calculados, con el dato verificado
+     en la fuente: "quien subio al podio en el GP de Hungria de 2021"
+     da las tres primeras posiciones con su equipo, y "cuantos podios
+     tiene Verstappen [en 2026]" cuenta los podios del piloto o del
+     equipo diciendo cuantas carreras del alcance no tienen podio
+     verificado. El podio se guarda en el metadata de cada carrera y
+     `src/add_podiums.py` lo descarga de la misma API con la que se
+     construyo la base: solo lo escribe cuando la carrera y el ganador
+     coinciden con la ficha, asi que una carrera que no cuadra se queda
+     sin podio y la respuesta lo declara en vez de inventarlo.
+     Ademas, el top-k es variado por construccion: como mucho
      2 documentos del mismo tipo y temporada, para que una consulta amplia
      no devuelva la misma plantilla repetida (`RAG_DIVERSIFY=off` o
      `--no-diversify` lo desactivan).
@@ -260,7 +271,8 @@ RAG-Formula1/
 │   ├── ask.py               # CLI
 │   ├── evaluate.py          # evaluacion del recuperador (hit@k, MRR)
 │   ├── api.py               # API REST con FastAPI
-│   └── data_ingest.py       # descarga de la API Jolpica
+│   ├── data_ingest.py       # descarga de la API Jolpica
+│   └── add_podiums.py       # podios verificados en la API, al metadata
 └── tests/
     ├── test_rag.py
     ├── test_data_ingest.py
