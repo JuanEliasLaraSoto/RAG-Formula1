@@ -685,6 +685,139 @@ def calendar_lookup(question: str, documents: list,
     return None
 
 
+def _frase_podio(podio: list) -> str:
+    return ", ".join(f"{p['position']}. {p['driver']} ({p['team']})"
+                     for p in podio)
+
+
+def podium_lookup(question: str, documents: list,
+                  coverage: dict | None = None) -> str | None:
+    """Respuestas calculadas de podios, con los datos verificados de la
+    fuente en el metadata de cada carrera.
+
+    Cubre dos consultas:
+    - "quien subio al podio en el GP de Hungria de 2021": el podio de esa
+      edicion, con equipo. Si esa carrera no tiene podio verificado (la
+      fuente no coincidia con la ficha) o esa edicion no esta en los
+      datos, se dice: ausencia declarada, nunca un podio inventado.
+    - "cuantos podios tiene Verstappen [en 2026]": cuantos podios suma el
+      piloto o el equipo en las carreras con podio verificado, diciendo
+      cuantas del alcance quedan sin verificar.
+
+    Mismas reglas que el resto: varios anos a la vez no se calculan, un
+    nombre de carrera o de piloto ambiguo cae al camino de busqueda y la
+    ultima temporada declara su cobertura.
+    """
+    q = normalize(question)
+    q_tokens = set(tokenize(question))
+    if "podio" not in q_tokens:
+        return None
+    races = _races_index(documents)
+    if not races:
+        return None
+    if len(extract_years(question)) > 1:
+        return None
+    years = extract_years(question)
+    coverage = coverage if coverage is not None else corpus_coverage(documents)
+    seasons = sorted({str(d.metadata.get("season")) for _, _, d in races})
+
+    def nota(msg: str, year: str) -> str:
+        if coverage and year == seasons[-1]:
+            msg += (f"\n\n(Datos indexados hasta el "
+                    f"{coverage['ultima_carrera']}, {coverage['fecha']}.)")
+        return msg
+
+    expanded = set(q_tokens)
+    for t in q_tokens:
+        expanded.update(GP_ALIASES.get(t, ()))
+    matches = [(name, d) for dist, name, d in races if dist & expanded]
+
+    # Recuento de podios de un piloto o equipo, cuando la pregunta no
+    # nombra una carrera concreta.
+    if re.search(r"\bcuant[ao]s?\b", q) and not matches:
+        entity, is_team = _resolve_entity(question, documents)
+        if entity is None:
+            return None
+        if not years and has_recency_intent(question) and seasons:
+            years = {seasons[-1]}
+        cubiertas = years & set(seasons)
+        if years and not cubiertas:
+            msg = (f"No tengo carreras indexadas de "
+                   f"{' y '.join(sorted(years))} en los datos: la base llega "
+                   f"hasta la temporada {seasons[-1]}")
+            if coverage:
+                msg += (f" (ultima carrera indexada: "
+                        f"{coverage['ultima_carrera']}, {coverage['fecha']})")
+            return msg + "."
+        total = con_podio = en_alcance = 0
+        for _, _, d in races:
+            if years and str(d.metadata.get("season", "")) not in cubiertas:
+                continue
+            en_alcance += 1
+            podio = d.metadata.get("podium") or []
+            if not podio:
+                continue
+            con_podio += 1
+            for p in podio:
+                if is_team:
+                    tq, te = set(tokenize(p["team"])), set(tokenize(entity))
+                    hit = tq <= te or te <= tq
+                else:
+                    hit = p["driver"] == entity
+                if hit:
+                    total += 1
+        if years:
+            scope = "en " + " y ".join(sorted(cubiertas))
+        elif seasons:
+            scope = f"en las temporadas {seasons[0]}-{seasons[-1]} de los datos"
+        else:
+            scope = "en los datos"
+        if total:
+            msg = (f"Segun los datos indexados, {entity} suma {total} "
+                   f"podio{'s' if total != 1 else ''} {scope}.")
+        else:
+            msg = (f"Segun los datos indexados, {entity} no suma ningun "
+                   f"podio {scope}.")
+        if con_podio < en_alcance:
+            msg += (f" (Podio verificado en {con_podio} de las {en_alcance} "
+                    f"carreras del alcance.)")
+        if coverage and seasons and (not years or seasons[-1] in cubiertas):
+            msg += (f"\n\n(Datos indexados hasta el "
+                    f"{coverage['ultima_carrera']}, {coverage['fecha']}.)")
+        return msg
+
+    # Podio de una edicion concreta.
+    if not matches:
+        return None
+    if years:
+        year = next(iter(years))
+        ed = [(name, d) for name, d in matches
+              if str(d.metadata.get("season", "")) == year]
+        if len({name for name, _ in ed}) > 1:
+            return None  # nombre ambiguo ese ano: camino de busqueda
+        if not ed:
+            if len({name for name, _ in matches}) > 1:
+                return None
+            return nota(f"No tengo el podio del {matches[0][0]} de {year}: "
+                        f"esa edicion no esta en los datos.", year)
+        name, d = ed[0]
+        podio = d.metadata.get("podium") or []
+        if not podio:
+            return nota(f"No tengo el podio verificado del {name} de {year}: "
+                        f"la fuente no coincide con esa ficha.", year)
+        return nota(f"El podio del {name} de {year} fue: "
+                    f"{_frase_podio(podio)}.", year)
+    if len({name for name, _ in matches}) > 1:
+        return None  # nombre ambiguo: camino de busqueda
+    name, d = max(matches, key=lambda t: str(t[1].metadata.get("season", "")))
+    podio = d.metadata.get("podium") or []
+    if not podio:
+        return None
+    year = str(d.metadata.get("season", ""))
+    return nota(f"El podio mas reciente del {name} en los datos es el de "
+                f"{year}: {_frase_podio(podio)}.", year)
+
+
 def _names_of(documents: list, types: tuple) -> set:
     """Nombres de los documentos de esos tipos ("driver", "constructor"...)."""
     return {d.metadata["name"] for d in documents
@@ -1710,12 +1843,13 @@ class F1Rag:
         counting = count_wins(question, self.documents, coverage=self.coverage)
         standing = standing_lookup(question, self.documents, coverage=self.coverage)
         calendario = calendar_lookup(question, self.documents, coverage=self.coverage)
+        podio = podium_lookup(question, self.documents, coverage=self.coverage)
         cara_a_cara = head_to_head(question, self.documents, coverage=self.coverage)
         historico = career_comparison(question, self.documents,
                                       coverage=self.coverage)
         mejor_temporada = best_season(question, self.documents, coverage=self.coverage)
         racha = win_streak(question, self.documents, coverage=self.coverage)
-        calculado = (racha or counting or standing or calendario
+        calculado = (racha or counting or standing or calendario or podio
                      or cara_a_cara or historico
                      or mejor_temporada)  # una consulta no dispara dos
         prompt = build_prompt(question, results)
