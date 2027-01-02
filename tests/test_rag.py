@@ -1755,6 +1755,122 @@ def test_recuento_de_victorias_filtrado_por_constructor():
     assert "con Ferrari" not in r, r
 
 
+def _carrera(sid, gp, season, fecha, ganador, equipo, podio=None):
+    meta = {"type": "race", "season": season}
+    if podio is not None:
+        meta["podium"] = [{"position": pos, "driver": piloto, "team": escuderia}
+                          for pos, (piloto, escuderia) in enumerate(podio, 1)]
+    return Document(id=sid, text=(f"El {gp} Grand Prix de la temporada {season} se disputo el {fecha}. "
+                                  f"Gano {ganador} con {equipo} en un tiempo de 1:30:00.000."),
+                    metadata=meta)
+
+
+def test_podio_de_una_carrera():
+    # El podio sale del dato verificado de la ficha; si no lo hay, se
+    # declara la ausencia en vez de inventarlo.
+    from rag import podium_lookup
+
+    docs = [_carrera("r1", "Hungarian", 2021, "2021-08-01", "Esteban Ocon", "Alpine F1 Team",
+                     podio=[("Esteban Ocon", "Alpine F1 Team"),
+                            ("Lewis Hamilton", "Mercedes"),
+                            ("Carlos Sainz", "Ferrari")]),
+            _carrera("r2", "Bahrain", 2021, "2021-03-28", "Lewis Hamilton", "Mercedes")]
+    r = podium_lookup("quien subio al podio en el GP de Hungria de 2021", docs)
+    assert r and "El podio del Hungarian Grand Prix de 2021 fue: " in r, r
+    assert "1. Esteban Ocon (Alpine F1 Team), 2. Lewis Hamilton (Mercedes), 3. Carlos Sainz (Ferrari)" in r, r
+    # Carrera sin podio verificado: ausencia declarada.
+    r = podium_lookup("quien subio al podio en el GP de Bahrein de 2021", docs)
+    assert r and "No tengo el podio verificado del Bahrain Grand Prix de 2021" in r, r
+    # Edicion que no esta en los datos.
+    r = podium_lookup("quien subio al podio en el GP de Hungria de 2024", docs)
+    assert r and "esa edicion no esta en los datos" in r, r
+    # Sin ano, la edicion mas reciente de esa carrera.
+    r = podium_lookup("podio del GP de Hungria", docs)
+    assert r and "El podio mas reciente del Hungarian Grand Prix" in r, r
+    # Y llega por ask().
+    from rag import BM25Index, corpus_coverage
+
+    rag = F1Rag.__new__(F1Rag)
+    rag.documents = docs
+    rag.index = BM25Index(docs)
+    rag.coverage = corpus_coverage(docs)
+    a = rag.ask("quien subio al podio en el GP de Hungria de 2021")
+    assert "1. Esteban Ocon (Alpine F1 Team)" in a["answer"], a["answer"]
+
+
+def test_recuento_de_podios():
+    # "cuantos podios tiene X" cuenta los podios verificados y dice
+    # cuantas carreras del alcance quedan sin verificar.
+    from rag import podium_lookup
+
+    docs = [_carrera("r1", "Bahrain", 2024, "2024-03-02", "Max Verstappen", "Red Bull",
+                     podio=[("Max Verstappen", "Red Bull"), ("Sergio Perez", "Red Bull"),
+                            ("Carlos Sainz", "Ferrari")]),
+            _carrera("r2", "Monaco", 2024, "2024-05-26", "Charles Leclerc", "Ferrari",
+                     podio=[("Charles Leclerc", "Ferrari"), ("Oscar Piastri", "McLaren"),
+                            ("Carlos Sainz", "Ferrari")]),
+            _carrera("r3", "Monza", 2025, "2025-09-07", "Max Verstappen", "Red Bull"),
+            Document(id="d1", text="Max Verstappen es un piloto.",
+                     metadata={"type": "driver", "name": "Max Verstappen"}),
+            Document(id="d2", text="Carlos Sainz es un piloto.",
+                     metadata={"type": "driver", "name": "Carlos Sainz"}),
+            Document(id="d3", text="Lewis Hamilton es un piloto.",
+                     metadata={"type": "driver", "name": "Lewis Hamilton"}),
+            Document(id="d4", text="Kimi Raikkonen es un piloto.",
+                     metadata={"type": "driver", "name": "Kimi Raikkonen"}),
+            Document(id="d5", text="Andrea Kimi Antonelli es un piloto.",
+                     metadata={"type": "driver", "name": "Andrea Kimi Antonelli"}),
+            Document(id="t1", text="Ferrari es un equipo.",
+                     metadata={"type": "constructor", "name": "Ferrari"})]
+    r = podium_lookup("cuantos podios tiene Verstappen", docs)
+    assert r and "Max Verstappen suma 1 podio en las temporadas" in r, r
+    assert "Podio verificado en 2 de las 3 carreras del alcance" in r, r
+    r = podium_lookup("cuantos podios tiene Sainz", docs)
+    assert r and "Carlos Sainz suma 2 podios" in r, r
+    # Equipo, con el mismo criterio.
+    r = podium_lookup("cuantos podios tiene Ferrari", docs)
+    assert r and "Ferrari suma 3 podios" in r, r
+    # Cero medido, con la parte sin verificar declarada.
+    r = podium_lookup("cuantos podios tiene Hamilton", docs)
+    assert r and "Lewis Hamilton no suma ningun podio" in r, r
+    assert "Podio verificado en 2 de las 3 carreras" in r, r
+    # Alcance por temporada.
+    r = podium_lookup("cuantos podios tiene Verstappen en 2025", docs)
+    assert r and "no suma ningun podio en 2025" in r, r
+    assert "Podio verificado en 0 de las 1 carreras del alcance" in r, r
+    # Temporada fuera de la base: ausencia de datos, no un cero.
+    r = podium_lookup("cuantos podios tiene Verstappen en 2019", docs)
+    assert r and "No tengo carreras indexadas de 2019" in r, r
+    # Apodo compartido: no se fuerza.
+    assert podium_lookup("cuantos podios tiene Kimi", docs) is None
+
+
+def test_podios_del_corpus_coinciden_con_el_ganador():
+    # El podio guardado en cada ficha es el de la fuente y su ganador
+    # coincide con el de la carrera: si alguien edita los datos a mano,
+    # esta prueba lo detecta.
+    import json
+    import re
+
+    real = DATA.parent / "f1_data.jsonl"
+    con_podio = 0
+    for linea in real.read_text(encoding="utf-8").splitlines():
+        doc = json.loads(linea)
+        if doc["metadata"].get("type") != "race":
+            continue
+        podio = doc["metadata"].get("podium")
+        if podio is None:
+            continue
+        con_podio += 1
+        assert [p["position"] for p in podio] == [1, 2, 3], doc["id"]
+        assert all(p["driver"] and p["team"] for p in podio), doc["id"]
+        ganador = re.search(r"Gano (.+?) con (.+?) en un tiempo", doc["text"])
+        assert ganador, doc["id"]
+        assert ganador.group(1) == podio[0]["driver"], doc["id"]
+        assert ganador.group(2) == podio[0]["team"], doc["id"]
+    assert con_podio > 100, con_podio
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
